@@ -288,6 +288,15 @@ public final class SplatClient: Sendable {
         title: String? = nil,
         preset: SceneParams = .standard
     ) async throws -> (sceneID: String, uploadURL: URL) {
+        try await createScene(title: title, preset: preset, contentType: Self.mp4ContentType)
+    }
+
+    /// Create a scene whose source will be uploaded as `contentType`.
+    func createScene(
+        title: String?,
+        preset: SceneParams,
+        contentType: String
+    ) async throws -> (sceneID: String, uploadURL: URL) {
         struct Body: Encodable {
             let title: String?
             let preset: String
@@ -305,7 +314,7 @@ public final class SplatClient: Sendable {
             title: title,
             preset: preset.preset.rawValue,
             enableLod: preset.enableLOD ? true : nil,
-            contentType: "video/mp4"
+            contentType: contentType
         )
 
         let result: CreateSceneData = try await api.request(
@@ -322,7 +331,9 @@ public final class SplatClient: Sendable {
 
     /// Upload a video file to a presigned R2 URL.
     ///
-    /// The upload is a raw HTTP PUT with `Content-Type: video/mp4`.
+    /// The upload is a raw HTTP PUT with `Content-Type: video/mp4`, or
+    /// `video/x-insv` for an Insta360 `.insv` file (the extension is matched
+    /// without regard to case).
     ///
     /// - Parameters:
     ///   - fileURL: Local file URL of the video to upload.
@@ -333,7 +344,20 @@ public final class SplatClient: Sendable {
     ///   accepts. Its `URLError` is `.fileDoesNotExist`,
     ///   `.noPermissionsToReadFile`, `.fileIsDirectory` or `.zeroByteResource`.
     public func uploadVideo(from fileURL: URL, to uploadURL: URL) async throws {
-        try await api.uploadFile(from: fileURL, to: uploadURL, contentType: "video/mp4")
+        try await api.uploadFile(from: fileURL, to: uploadURL, contentType: Self.uploadContentType(for: fileURL))
+    }
+
+    private static let mp4ContentType = "video/mp4"
+    private static let insvContentType = "video/x-insv"
+    private static let insvExtension = "insv"
+
+    /// The label a file's upload carries: Insta360 `.insv` is `video/x-insv`
+    /// so the server can tell 360 video; everything else stays `video/mp4`.
+    static func uploadContentType(for fileURL: URL) -> String {
+        if fileURL.pathExtension.lowercased() == insvExtension {
+            return insvContentType
+        }
+        return mp4ContentType
     }
 
     // MARK: - Process Scene
@@ -751,7 +775,11 @@ public final class SplatClient: Sendable {
         try APIClient.checkUploadable(videoURL)
 
         // 1. Create scene
-        let (sceneID, uploadURL) = try await createScene(title: title, preset: preset)
+        let (sceneID, uploadURL) = try await createScene(
+            title: title,
+            preset: preset,
+            contentType: Self.uploadContentType(for: videoURL)
+        )
         await onSceneCreated?(sceneID)
 
         // 2–4. Upload, launch and wait, recording what resume would repeat.
