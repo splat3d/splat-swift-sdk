@@ -3,8 +3,8 @@ import Splat3D
 
 // MARK: - Run screens
 //
-// One screen per CaptureState after the scan: running, paused, failed and
-// complete.
+// One screen per RunState: running, paused, failed and complete, which
+// RunScreen picks for a capture. RunRow is a capture on the start screen.
 
 /// Where to add credits: the billing page of the Splat3D dashboard.
 let billingURL = URL(string: "https://splat-3d.com/dashboard/settings/billing")!
@@ -227,11 +227,11 @@ struct RunningView: View {
     private var lead: String {
         switch progress.step {
         case .saving, .uploading:
-            return "Keep Splat Capture open until the upload is done. If you leave, it pauses, and picks up when you're back."
+            return "Keep Splat Capture open until the upload is done; you can scan something else meanwhile. If you leave, it pauses, and picks up when you're back."
         case .launching:
             return "Splat3D checks the upload and starts a GPU job. A launch sent twice is still charged once."
         case .processing:
-            return "This runs on Splat3D's GPUs. You can leave the app: it checks in again when you come back."
+            return "This runs on Splat3D's GPUs. You can scan something else, or leave the app: it checks in again when you come back."
         }
     }
 
@@ -245,7 +245,7 @@ struct RunningView: View {
         // A ring while there is a measure of how far, a spinner until then.
         switch step {
         case .uploading:
-            return uploadFraction.map { .running($0) } ?? .busy
+            return progress.uploadFraction.map { .running($0) } ?? .busy
         case .processing:
             return progress.percent.map { .running($0 / Self.percent) } ?? .busy
         default:
@@ -253,17 +253,10 @@ struct RunningView: View {
         }
     }
 
-    private var uploadFraction: Double? {
-        guard let total = progress.bytesTotal, total > 0 else {
-            return nil
-        }
-        return Double(progress.bytesSent) / Double(total)
-    }
-
     private var fraction: Double? {
         switch progress.step {
         case .uploading:
-            return uploadFraction
+            return progress.uploadFraction
         case .processing:
             return progress.percent.map { $0 / Self.percent }
         default:
@@ -278,11 +271,7 @@ struct RunningView: View {
         guard progress.step == .uploading else {
             return nil
         }
-        let sent = progress.bytesSent.formatted(.byteCount(style: .file))
-        guard let total = progress.bytesTotal else {
-            return progress.bytesSent > 0 ? .data(sent) : .words("Starting")
-        }
-        return .data("\(sent) of \(total.formatted(.byteCount(style: .file)))")
+        return progress.uploadBytes.map { .data($0) } ?? .words("Starting")
     }
 
     private var launchDetail: StepDetail? {
@@ -416,6 +405,9 @@ struct PausedView: View {
             if waitsForNetwork {
                 ActionNote("Resumes by itself when you're back online.")
             }
+            if case .queueFull = paused.cause {
+                ActionNote("Resumes by itself when another capture here finishes processing.")
+            }
             // The plan's monthly limit: billing is where the plan changes.
             if case .quotaExceeded = paused.cause {
                 Link("Open billing", destination: billingURL)
@@ -497,7 +489,7 @@ struct FailedView: View {
             }
 
             if failed.retry == .impossible {
-                Button("New capture", action: onDiscard)
+                Button("Dismiss", action: onDiscard)
                     .actionStyle(.primary)
                 // Say so, as Upload again does: the scene goes too.
                 if failed.leftoverScene == .delete {
@@ -527,7 +519,7 @@ struct CompleteView: View {
     let isDeleting: Bool
     let deleteError: String?
     let onDelete: () -> Void
-    let onNewCapture: () -> Void
+    let onDone: () -> Void
 
     @State private var confirmingDelete = false
 
@@ -572,8 +564,9 @@ struct CompleteView: View {
             }
             .actionStyle(.primary)
 
-            Button("New capture", action: onNewCapture)
+            Button("Done", action: onDone)
                 .actionStyle(.secondary)
+            ActionNote("Done takes it off the start screen. It stays in Scenes.")
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -615,5 +608,183 @@ struct CompleteView: View {
             }
             .aspectRatio(Self.thumbnailAspect, contentMode: .fit)
             .clipped()
+    }
+}
+
+// MARK: - One capture
+
+/// A capture's screen for its state, pushed from the start screen. It
+/// follows the run as it moves on. Discard, Dismiss, Done and a delete take
+/// the capture off the start screen, and go back to it.
+struct RunScreen: View {
+    @ObservedObject var model: CaptureModel
+    @ObservedObject var run: CaptureRun
+    @ObservedObject var connectivity: Connectivity
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        switch run.state {
+        case .running(let progress):
+            RunningView(progress: progress, thumbnail: run.thumbnail, isOnline: connectivity.isOnline)
+        case .paused(let paused):
+            PausedView(
+                paused: paused,
+                isOnline: connectivity.isOnline,
+                onResume: { run.resume() },
+                onDiscard: { leave(model.discard) }
+            )
+        case .failed(let failed):
+            FailedView(
+                failed: failed,
+                onUploadAgain: { run.uploadAgain() },
+                onProcessAgain: { run.processAgain() },
+                onDiscard: { leave(model.discard) }
+            )
+        case .complete(let scene):
+            CompleteView(
+                scene: scene,
+                thumbnail: run.thumbnail,
+                isDeleting: run.isDeleting,
+                deleteError: run.deleteError,
+                onDelete: { Task { await delete() } },
+                onDone: { leave(model.close) }
+            )
+        }
+    }
+
+    /// Take the capture off the list, and go back.
+    private func leave(_ removal: (CaptureRun) -> Void) {
+        removal(run)
+        dismiss()
+    }
+
+    /// On a failed delete the screen stays, and says why.
+    private func delete() async {
+        guard await model.deleteScene(of: run) else {
+            return
+        }
+        dismiss()
+    }
+}
+
+/// One capture on the start screen: thumbnail, title, and where it is.
+struct RunRow: View {
+    @ObservedObject var run: CaptureRun
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private static let thumbnailSize: CGFloat = 56
+    private static let thumbnailCorner: CGFloat = 12
+
+    var body: some View {
+        // At accessibility sizes the thumbnail goes above the text, as in
+        // Scenes.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            ThumbnailPlaceholder(style: .symbol)
+                .overlay {
+                    if let thumbnail = run.thumbnail {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                }
+                .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
+                .clipShape(RoundedRectangle(cornerRadius: Self.thumbnailCorner, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(run.title)
+                    .font(.headline)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                StatusLabel(state: run.state.dot, text: run.state.summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension RunState {
+
+    private static let percent: Double = 100
+
+    /// Where the capture is, as a dot: a ring while there is a measure of
+    /// how far.
+    var dot: DotState {
+        switch self {
+        case .running(let progress):
+            switch progress.step {
+            case .uploading:
+                return progress.uploadFraction.map { .running($0) } ?? .busy
+            case .processing:
+                return progress.percent.map { .running($0 / Self.percent) } ?? .busy
+            case .saving, .launching:
+                return .busy
+            }
+        case .paused:
+            return .waiting
+        case .failed:
+            return .failed
+        case .complete:
+            return .done
+        }
+    }
+
+    /// Where the capture is, in a few words: "Uploading · 48 MB of 112 MB",
+    /// "Training · 42%", "Connection lost".
+    var summary: String {
+        switch self {
+        case .running(let progress):
+            return Self.summary(of: progress)
+        case .paused(let paused):
+            return paused.title
+        case .failed(let failed):
+            return failed.title
+        case .complete:
+            return "Ready"
+        }
+    }
+
+    private static func summary(of progress: RunProgress) -> String {
+        switch progress.step {
+        case .saving:
+            return "Saving"
+        case .uploading:
+            return ["Uploading", progress.uploadBytes].compactMap { $0 }.joined(separator: " · ")
+        case .launching:
+            return "Starting processing"
+        case .processing:
+            let stage = progress.status?.displayName ?? "Processing"
+            guard let percent = progress.percent else {
+                return stage
+            }
+            return "\(stage) · \(Int(percent))%"
+        }
+    }
+}
+
+extension RunProgress {
+
+    /// The share of the upload sent, once its size is known.
+    var uploadFraction: Double? {
+        guard let total = bytesTotal, total > 0 else {
+            return nil
+        }
+        return Double(bytesSent) / Double(total)
+    }
+
+    /// "48 MB of 112 MB", or what was sent while the size is unknown;
+    /// `nil` before anything is.
+    var uploadBytes: String? {
+        let sent = bytesSent.formatted(.byteCount(style: .file))
+        guard let total = bytesTotal else {
+            return bytesSent > 0 ? sent : nil
+        }
+        return "\(sent) of \(total.formatted(.byteCount(style: .file)))"
     }
 }

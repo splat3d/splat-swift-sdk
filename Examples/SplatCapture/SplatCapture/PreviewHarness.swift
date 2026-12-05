@@ -29,7 +29,7 @@ struct PreviewHarness: View {
     /// API before 1.5.0; `viewer-info-full` is the sheet's whole list.
     static let states = [
         "home", "home-first-run", "home-no-lidar", "home-camera-off", "home-no-key", "home-deleted",
-        "home-accessibility",
+        "home-captures", "home-accessibility", "home-captures-accessibility",
         "scanning", "scanning-limited", "scanning-bright",
         "saving", "uploading", "launching", "processing", "processing-unknown", "processing-offline",
         "processing-accessibility",
@@ -85,7 +85,15 @@ struct PreviewHarness: View {
                 )
             }
         default:
-            CaptureRoot(model: Self.model(state), connectivity: Connectivity(previewOnline: !state.hasSuffix("offline") && state != "paused-connection"))
+            let connectivity = Connectivity(previewOnline: !state.hasSuffix("offline") && state != "paused-connection")
+            // A capture's own screen, as the start screen pushes it.
+            if let run = Self.run(state) {
+                NavigationStack {
+                    RunScreen(model: .preview(runs: [run]), run: run, connectivity: connectivity)
+                }
+            } else {
+                CaptureRoot(model: Self.model(state), connectivity: connectivity)
+            }
         }
     }
 
@@ -140,7 +148,7 @@ struct PreviewHarness: View {
     }
 
     /// The state RunOutcome gives a made-up error.
-    private static func outcome(_ error: Error, sceneID: String? = sceneID, cancelledBy canceller: RunOutcome.Canceller = .app) -> CaptureState {
+    private static func outcome(_ error: Error, sceneID: String? = sceneID, cancelledBy canceller: RunOutcome.Canceller = .app) -> RunState {
         switch RunOutcome(error, sceneID: sceneID, cancelledBy: canceller) {
         case .paused(let paused):
             return .paused(paused)
@@ -150,72 +158,101 @@ struct PreviewHarness: View {
     }
 
     private static func model(_ state: String) -> CaptureModel {
-        let processing = RunProgress(step: .processing, sceneID: sceneID, status: .training, percent: 42)
-
         switch state {
         case "home-first-run":
-            return .preview(.idle, .init(cameraAccess: .notDetermined))
+            return .preview(.init(cameraAccess: .notDetermined))
         case "home-no-lidar":
-            return .preview(.idle, .init(hasLiDAR: false))
+            return .preview(.init(hasLiDAR: false))
         case "home-camera-off":
-            return .preview(.idle, .init(cameraAccess: .denied))
+            return .preview(.init(cameraAccess: .denied))
         case "home-no-key":
-            return .preview(.idle, .init(hasAPIKey: false))
+            return .preview(.init(hasAPIKey: false))
         case "home-deleted":
-            let model = CaptureModel.preview(.idle)
+            let model = CaptureModel.preview()
             model.notice = HomeNotice(title: "Scene deleted", detail: "\(scene.displayTitle) and its files are gone.", isError: false)
             return model
+        case "home-captures":
+            // One capture in each state, newest first.
+            return .preview(runs: [
+                .preview(.running(uploading), title: "Kitchen counter"),
+                .preview(.running(processing), title: "Desk, morning light"),
+                .preview(queueFull, title: "Stairwell"),
+                .preview(outcome(SplatError.processingFailed("")), title: "Bike"),
+                .preview(.complete(scene), title: "Plant"),
+            ])
         case "scanning":
-            return .preview(.scanning, .init(scanning: (poses: 126, frames: 1_260, elapsed: 42, tracking: TrackingStatus(text: "Tracking well", dot: .done))))
+            return .preview(.init(scanning: (poses: 126, frames: 1_260, elapsed: 42, tracking: TrackingStatus(text: "Tracking well", dot: .done))))
         case "scanning-limited":
-            return .preview(.scanning, .init(scanning: (poses: 31, frames: 310, elapsed: 11, tracking: TrackingStatus(text: "Slow down", dot: .waiting))))
+            return .preview(.init(scanning: (poses: 31, frames: 310, elapsed: 11, tracking: TrackingStatus(text: "Slow down", dot: .waiting))))
+        default:
+            return .preview()
+        }
+    }
+
+    private static let processing = RunProgress(step: .processing, sceneID: sceneID, status: .training, percent: 42)
+    private static let uploading = RunProgress(step: .uploading, sceneID: sceneID, bytesSent: 48 * megabyte, bytesTotal: 112 * megabyte)
+    private static var queueFull: RunState {
+        let queue = refusal(429, "queue_full", "You have 1 scene processing, and your plan allows 1 at once. Try again when one finishes.")
+        return outcome(interruption(.launch, SplatError.rateLimited(queue)))
+    }
+
+    /// A capture's screen in a fixed state, or `nil` for a state of the
+    /// start screen or the camera.
+    private static func run(_ state: String) -> CaptureRun? {
+        switch state {
+        case "complete-delete-error":
+            let run = CaptureRun.preview(.complete(scene))
+            run.deleteError = "The Internet connection appears to be offline."
+            return run
+        default:
+            return runState(state).map { CaptureRun.preview($0) }
+        }
+    }
+
+    private static func runState(_ state: String) -> RunState? {
+        switch state {
         case "saving":
-            return .preview(.running(RunProgress(step: .saving)))
+            return .running(RunProgress(step: .saving))
         case "uploading":
-            return .preview(.running(RunProgress(step: .uploading, sceneID: sceneID, bytesSent: 48 * megabyte, bytesTotal: 112 * megabyte)))
+            return .running(uploading)
         case "launching":
-            return .preview(.running(RunProgress(step: .launching, sceneID: sceneID)))
+            return .running(RunProgress(step: .launching, sceneID: sceneID))
         case "processing", "processing-offline":
-            return .preview(.running(processing))
+            return .running(processing)
         case "processing-unknown":
-            return .preview(.running(RunProgress(step: .processing, sceneID: sceneID, status: SceneStatus(rawValue: "refining_mesh"))))
+            return .running(RunProgress(step: .processing, sceneID: sceneID, status: SceneStatus(rawValue: "refining_mesh")))
         case "paused-connection":
-            return .preview(outcome(interruption(.upload, SplatError.uploadFailed(URLError(.networkConnectionLost)))))
+            return outcome(interruption(.upload, SplatError.uploadFailed(URLError(.networkConnectionLost))))
         case "paused-background":
-            return .preview(outcome(interruption(.wait, CancellationError()), cancelledBy: .backgroundTimeExpiry))
+            return outcome(interruption(.wait, CancellationError()), cancelledBy: .backgroundTimeExpiry)
         case "paused-app-closed":
-            return .preview(.paused(PausedRun(sceneID: sceneID, phase: nil, cause: .appClosed, interruption: nil)))
+            return .paused(PausedRun(sceneID: sceneID, phase: nil, cause: .appClosed, interruption: nil))
         case "paused-not-created":
-            return .preview(outcome(URLError(.notConnectedToInternet), sceneID: nil))
+            return outcome(URLError(.notConnectedToInternet), sceneID: nil)
         case "paused-credits":
             let credits = refusal(402, "insufficient_credits", "Insufficient credits. Need 10 credits to process this scene.")
-            return .preview(outcome(interruption(.launch, SplatError.requestFailed(credits))))
+            return outcome(interruption(.launch, SplatError.requestFailed(credits)))
         case "paused-queue":
-            let queue = refusal(429, "queue_full", "You have 1 scene processing, and your plan allows 1 at once. Try again when one finishes.")
-            return .preview(outcome(interruption(.launch, SplatError.rateLimited(queue))))
+            return queueFull
         case "paused-quota":
             let quota = refusal(429, "quota_exceeded", "Monthly scene processing limit reached.")
-            return .preview(outcome(interruption(.launch, SplatError.rateLimited(quota))))
+            return outcome(interruption(.launch, SplatError.rateLimited(quota)))
         case "paused-timeout":
-            return .preview(outcome(interruption(.wait, SplatError.timeout)))
+            return outcome(interruption(.wait, SplatError.timeout))
         case "failed-processing":
-            return .preview(outcome(SplatError.processingFailed("")))
+            return outcome(SplatError.processingFailed(""))
         case "failed-upload-lost":
             let missing = refusal(400, "source_missing", "Source file not found. Please try uploading again.")
-            return .preview(outcome(SplatError.requestFailed(missing)))
+            return outcome(SplatError.requestFailed(missing))
         case "failed-cancelled":
-            return .preview(outcome(SplatError.cancelled))
+            return outcome(SplatError.cancelled)
         case "failed-unusable":
             let unusable = refusal(422, "source_unusable", "The uploaded file is empty.")
-            return .preview(outcome(interruption(.launch, SplatError.requestFailed(unusable))))
+            return outcome(interruption(.launch, SplatError.requestFailed(unusable)))
         case "complete":
-            return .preview(.complete(scene))
-        case "complete-delete-error":
-            let model = CaptureModel.preview(.complete(scene))
-            model.deleteError = "The Internet connection appears to be offline."
-            return model
+            return .complete(scene)
         default:
-            return .preview(.idle)
+            return nil
         }
     }
 

@@ -7,9 +7,10 @@ import Splat3D
 // scene from an earlier run of the app without paying twice, but only if it
 // gets back exactly what createAndProcess was given: the API hashes the launch
 // body. So the capture is written here before the scene is created, and the
-// scene ID the moment onSceneCreated passes it.
+// scene ID the moment onSceneCreated passes it. Each capture has its own
+// folder, so a scan can start while earlier captures upload or process:
 //
-//   Application Support/Capture/
+//   Application Support/Captures/<UUID>/
 //     capture.mp4   the video SplatScanner recorded (needed to upload again),
 //                   or an imported capture.insv or capture.zip (Import360)
 //     launch.json   ARKit poses and LiDAR points, what the launch resends
@@ -19,7 +20,7 @@ import Splat3D
 // JSONEncoder writes every Float and Double so it reads back to the same
 // value, so the rebuilt launch body matches the original byte for byte.
 
-/// One capture on disk, kept until its scene is done or discarded.
+/// One capture's folder, kept until its scene is done or discarded.
 struct CaptureStore {
 
     /// What the run was started with.
@@ -43,17 +44,11 @@ struct CaptureStore {
         let lidarPoints: [[Float]]?
     }
 
-    private static let folderName = "Capture"
     private static let videoName = "capture.mp4"
     private static let launchName = "launch.json"
     private static let runName = "run.json"
 
     let directory: URL
-
-    /// The live store, in Application Support.
-    static let live = CaptureStore(
-        directory: URL.applicationSupportDirectory.appendingPathComponent(folderName, isDirectory: true)
-    )
 
     /// The kept file a run uploads: the scan's video, or an imported file.
     func sourceURL(for run: Run) -> URL {
@@ -147,5 +142,59 @@ struct CaptureStore {
         values.isExcludedFromBackup = true
         var folder = directory
         try folder.setResourceValues(values)
+    }
+}
+
+// MARK: - Every capture on disk
+
+/// The captures kept on this phone, one CaptureStore folder each.
+struct CaptureLibrary {
+
+    private static let folderName = "Captures"
+    /// Where the one capture lived before there could be several.
+    private static let legacyFolderName = "Capture"
+
+    let directory: URL
+    /// An earlier version's capture folder, moved in on load.
+    var legacyDirectory: URL?
+
+    /// The live library, in Application Support.
+    static let live = CaptureLibrary(
+        directory: URL.applicationSupportDirectory.appendingPathComponent(folderName, isDirectory: true),
+        legacyDirectory: URL.applicationSupportDirectory.appendingPathComponent(legacyFolderName, isDirectory: true)
+    )
+
+    /// A folder for a new capture. Nothing is written until it saves.
+    func newStore() -> CaptureStore {
+        CaptureStore(directory: directory.appendingPathComponent(UUID().uuidString, isDirectory: true))
+    }
+
+    /// Every kept capture with its run, newest first. A folder without a
+    /// readable run is deleted: a save that never finished, from which
+    /// nothing can be resumed exactly.
+    func load() -> [(store: CaptureStore, run: CaptureStore.Run)] {
+        adoptLegacyCapture()
+
+        let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        var kept: [(store: CaptureStore, run: CaptureStore.Run)] = []
+        for folder in folders {
+            let store = CaptureStore(directory: folder)
+            guard let run = store.loadRun() else {
+                store.clear()
+                continue
+            }
+            kept.append((store, run))
+        }
+        return kept.sorted { $0.run.createdAt > $1.run.createdAt }
+    }
+
+    /// Move an earlier version's capture into a folder of its own here.
+    private func adoptLegacyCapture() {
+        let files = FileManager.default
+        guard let legacyDirectory, files.fileExists(atPath: legacyDirectory.path) else {
+            return
+        }
+        try? files.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? files.moveItem(at: legacyDirectory, to: newStore().directory)
     }
 }

@@ -4,32 +4,52 @@ import AVFoundation
 import Network
 import Splat3D
 
-// MARK: - Splat3D Integration: One capture, from scan to scene
+// MARK: - Splat3D Integration: Captures, from scan to scene
 //
-//   idle ── Start ──> scanning ── Stop ──> running ──────────────> complete
-//                                            │  ▲                    │
-//                     SplatError.interrupted │  │ Resume             └─ Delete
-//                     or the app was killed  ▼  │
-//                                          paused
-//                                            │
-//                         an error no resume gets past ──> failed
+// CaptureModel runs the camera and lists the captures on this phone. Each
+// capture is a CaptureRun with its own client, folder and state, so a new
+// scan can start while earlier captures upload or process:
+//
+//   Start ──> scanning ── Stop ──> a new CaptureRun, listed ──> Start again
+//
+// One CaptureRun:
+//
+//   running ──────────────> complete
+//     │  ▲                    │
+//     │  │ Resume             └─ Delete, or Done
+//     ▼  │
+//   paused   (SplatError.interrupted, or the app was killed)
+//     │
+//     an error no resume gets past ──> failed
 //
 // running is SplatClient.createAndProcess: create, upload, launch, wait. When
 // it stops before the outcome is known it throws .interrupted, and Resume
 // hands that to client.resume(_:), which never pays twice. The capture and
-// scene ID are on disk (CaptureStore), so after the app is killed the run
+// scene ID are on disk (CaptureStore), so after the app is killed each run
 // picks up by itself on the next launch, through
 // client.resume(sceneID:preset:…). A run that had failed comes back failed.
 //
 // Leaving the app asks iOS for background time. When it runs out the run is
 // cancelled, which the SDK reports as an interruption, and it resumes by
 // itself when the app is back in front.
+//
+// The API processes only so many of an account's scenes at once, and refuses
+// a launch past that with queue_full, before charging anything. A capture
+// refused that way waits paused, and resumes when another one here finishes.
 
 // MARK: - State
 
-enum CaptureState {
+/// What the camera is doing.
+enum ScanState {
     case idle
     case scanning
+    /// SplatScanner is finishing the last scan's video. A new scan waits for
+    /// it: the scanner records one video at a time.
+    case finishing
+}
+
+/// Where one capture is, from saving to its scene.
+enum RunState {
     case running(RunProgress)
     case paused(PausedRun)
     case failed(FailedRun)
@@ -178,15 +198,12 @@ enum CaptureLength {
 @MainActor
 final class CaptureModel: ObservableObject {
 
-    @Published private(set) var state: CaptureState
+    @Published private(set) var scanState = ScanState.idle
+    /// The captures on this phone, newest first. A complete one stays until
+    /// Done; its scene stays in Scenes after.
+    @Published private(set) var runs: [CaptureRun]
     @Published private(set) var cameraAccess: AVAuthorizationStatus
     @Published var notice: HomeNotice?
-
-    /// The running or complete scene's thumbnail, once the API has one.
-    @Published private(set) var thumbnail: UIImage?
-    @Published private(set) var isDeleting = false
-    /// Why the last delete failed, shown on the complete screen.
-    @Published var deleteError: String?
 
     // Scanning
     @Published private(set) var poseCount = 0
@@ -201,32 +218,14 @@ final class CaptureModel: ObservableObject {
     /// Exposed so the scanning view can attach an ARSCNView to the session.
     var arSession: ARSession? { scanner.session }
 
-    // MARK: - Splat3D Integration: Client & Scanner Setup
-    private let client: SplatClient?
+    // MARK: - Splat3D Integration: Scanner Setup
     private let scanner = SplatScanner()
-    /// Watches the client's session, for the upload's bytes.
-    private let transfers: TransferWatcher
-    private let store: CaptureStore
+    private let library: CaptureLibrary
 
-    private var runTask: Task<Void, Never>?
-    /// Bumped by every run and by discarding, so a cancelled run that ends
-    /// after another started (or after a discard) changes nothing.
-    private var runGeneration = 0
-    private var uploadWatch: Task<Void, Never>?
-    private var thumbnailTask: Task<Void, Never>?
-    private var isLoadingThumbnail = false
-    /// The status the last thumbnail attempt was made at.
-    private var thumbnailTriedAt: SceneStatus?
     private var trackingTask: Task<Void, Never>?
     private var durationTimer: Timer?
     private var scanStart: Date?
     private var lastPoseTick = 0
-
-    /// The run's scene, from the moment the API created it.
-    private var sceneID: String?
-    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    /// Who cancels the running task, if it is cancelled.
-    private var canceller = RunOutcome.Canceller.app
 
     private let haptics = UIImpactFeedbackGenerator(style: .medium)
 
@@ -235,93 +234,75 @@ final class CaptureModel: ObservableObject {
     #endif
 
     private static let posesPerTick = 5
-    private static let uploadPollInterval: Duration = .milliseconds(250)
     private static let trackingPollInterval: Duration = .milliseconds(500)
-    /// createAndProcess reports .uploading at 0% before the upload and 100% after.
-    private static let uploadStarted: Double = 0
-    private static let uploadFinished: Double = 100
 
     convenience init() {
-        let transfers = TransferWatcher()
-        let session = URLSession(configuration: .default, delegate: transfers, delegateQueue: nil)
-        let store = CaptureStore.live
-        let run = store.loadRun()
+        let library = CaptureLibrary.live
 
         // A capture on disk means the app was killed mid-run: it resumes once
         // the app is active, unless the run had already failed, which shows
         // again as it was.
-        let state: CaptureState = run.map { run -> CaptureState in
-            guard let failure = run.failure else {
-                return .paused(PausedRun(sceneID: run.sceneID, phase: nil, cause: .appClosed, interruption: nil))
-            }
-            return .failed(failure)
-        } ?? .idle
+        let runs = library.load().map { kept in
+            let state: RunState = kept.run.failure.map(RunState.failed)
+                ?? .paused(PausedRun(sceneID: kept.run.sceneID, phase: nil, cause: .appClosed, interruption: nil))
+            return CaptureRun(store: kept.store, run: kept.run, state: state)
+        }
 
         self.init(
-            client: apiKey.map { SplatClient(apiKey: $0, baseURL: apiBaseURL, session: session) },
             hasAPIKey: apiKey != nil,
             hasLiDAR: ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh),
             cameraAccess: AVCaptureDevice.authorizationStatus(for: .video),
-            store: store,
-            transfers: transfers,
-            state: state
+            library: library,
+            runs: runs
         )
     }
 
     private init(
-        client: SplatClient?,
         hasAPIKey: Bool,
         hasLiDAR: Bool,
         cameraAccess: AVAuthorizationStatus,
-        store: CaptureStore,
-        transfers: TransferWatcher,
-        state: CaptureState
+        library: CaptureLibrary,
+        runs: [CaptureRun]
     ) {
-        self.client = client
         self.hasAPIKey = hasAPIKey
         self.hasLiDAR = hasLiDAR
         self.cameraAccess = cameraAccess
-        self.store = store
-        self.transfers = transfers
-        self.state = state
-        if case .paused(let paused) = state {
-            sceneID = paused.sceneID
-        }
+        self.library = library
+        self.runs = runs
+        runs.forEach(watch)
     }
 
     // MARK: - App lifecycle
 
     /// The app is in front again: Settings may have changed camera access,
-    /// and a run iOS stopped in the background, or the app was killed in,
-    /// picks up.
+    /// and runs iOS stopped in the background, or the app was killed in,
+    /// pick up.
     func appBecameActive() {
         #if DEBUG
-        // A preview keeps the camera access it was given.
+        // A preview keeps the camera access and runs it was given.
         guard !isPreview else {
             return
         }
         #endif
         cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
-        guard case .paused(let paused) = state, paused.cause == .backgrounded || paused.cause == .appClosed else {
-            return
+        for run in runs {
+            run.appBecameActive()
         }
-        resume()
     }
 
-    /// The device is online again: a run the network stopped picks up, as
-    /// the paused screen promises.
+    /// The device is online again: runs the network stopped pick up, as the
+    /// paused screen promises.
     func networkReturned() {
-        guard case .paused(let paused) = state, paused.cause == .connection else {
-            return
+        for run in runs {
+            run.networkReturned()
         }
-        resume()
     }
 
     // MARK: - Scanning
 
     func startScan() async {
         // The start screen explains each of these; the button is off for them.
-        guard hasAPIKey, hasLiDAR else {
+        guard hasAPIKey, hasLiDAR, scanState == .idle else {
             return
         }
         if cameraAccess == .notDetermined {
@@ -334,7 +315,7 @@ final class CaptureModel: ObservableObject {
 
         notice = nil
         haptics.prepare()
-        lastPoseTick = 0
+        resetScanNumbers()
         scanner.onFrameCountUpdated = { [weak self] count in
             self?.posesCaptured(count)
         }
@@ -349,7 +330,7 @@ final class CaptureModel: ObservableObject {
             return
         }
 
-        state = .scanning
+        scanState = .scanning
         // A hands-off scan touches nothing after Start, and Auto-Lock can be
         // 30 s (Low Power Mode): the API's minimum. A lock would interrupt
         // ARKit mid-scan, so keep the screen on until the scan ends.
@@ -364,11 +345,18 @@ final class CaptureModel: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
-    /// Stop recording, keep the capture on disk, then upload and process it.
+    /// Stop recording, and hand the capture to a new run, which keeps it on
+    /// disk and sees it through. The start screen is back at once, listing
+    /// the run; the next scan can start once the video is finished.
     func stopAndUpload(preset: ScenePreset) async {
         stopScanTimers()
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        state = .running(RunProgress(step: .saving))
+        scanState = .finishing
+
+        let now = Date()
+        let store = library.newStore()
+        let run = CaptureStore.Run(sceneID: nil, preset: preset, title: Self.title(for: now), createdAt: now)
+        let newRun = add(store, run)
 
         let capture: CaptureResult
         do {
@@ -376,28 +364,27 @@ final class CaptureModel: ObservableObject {
             // scanner.stop() finalizes the video and returns poses + video URL.
             capture = try await scanner.stop()
         } catch {
-            fail(FailedRun(title: "Recording failed", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
+            scanState = .idle
+            newRun.fail(FailedRun(title: "Recording failed", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
             return
         }
+        scanState = .idle
 
-        let now = Date()
-        let run = CaptureStore.Run(sceneID: nil, preset: preset, title: Self.title(for: now), createdAt: now)
         do {
             try store.save(video: capture.videoURL, launch: .init(poses: capture.poses, lidarPoints: capture.lidarPoints), run: run)
         } catch {
-            fail(FailedRun(title: "Couldn't save the capture", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
+            newRun.fail(FailedRun(title: "Couldn't save the capture", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
             return
         }
-        uploadSavedCapture()
+        newRun.upload()
     }
 
     /// Upload 360° camera files picked in Files or shared to the app: one
     /// Insta360 .insv, a set of .insp photos (zipped here) or a zip. They are
     /// copied in first, so a relaunch resumes from the copy, then go up as a
-    /// scan does, without poses.
+    /// scan does, without poses, beside any capture already running.
     func importFiles(_ urls: [URL], preset: ScenePreset) async {
-        // Only from the start screen: a run in progress keeps its own files.
-        guard hasAPIKey, case .idle = state, !urls.isEmpty else {
+        guard hasAPIKey, !urls.isEmpty else {
             return
         }
         defer {
@@ -416,7 +403,7 @@ final class CaptureModel: ObservableObject {
         }
 
         notice = nil
-        state = .running(RunProgress(step: .saving))
+        let store = library.newStore()
         let run = CaptureStore.Run(
             sceneID: nil,
             preset: preset,
@@ -424,18 +411,18 @@ final class CaptureModel: ObservableObject {
             createdAt: Date(),
             sourceName: Import360.keptName(for: source)
         )
+        let newRun = add(store, run)
 
         // A clip is often gigabytes: copy it off the main actor.
-        let store = self.store
         do {
             try await Task.detached(priority: .userInitiated) {
                 try store.save(imported: source, run: run)
             }.value
         } catch {
-            fail(FailedRun(title: "Couldn't copy the files", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
+            newRun.fail(FailedRun(title: "Couldn't copy the files", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
             return
         }
-        uploadSavedCapture()
+        newRun.upload()
     }
 
     /// Stop recording and throw the scan away: nothing is saved or sent.
@@ -445,13 +432,259 @@ final class CaptureModel: ObservableObject {
         if let capture = try? await scanner.stop() {
             try? FileManager.default.removeItem(at: capture.videoURL)
         }
-        reset()
+        scanState = .idle
+    }
+
+    // MARK: - Captures
+
+    /// Forget a capture: its files go, and it leaves the list. A scene already
+    /// created stays in Scenes, unless the API refused it before launching it.
+    func discard(_ run: CaptureRun) {
+        run.discard()
+        remove(run)
+    }
+
+    /// Take a complete capture off the list. Its scene stays in Scenes.
+    func close(_ run: CaptureRun) {
+        remove(run)
+    }
+
+    /// Delete a complete capture's scene, and say so on the start screen.
+    /// - Returns: whether it was deleted; if not, the run says why.
+    func deleteScene(of run: CaptureRun) async -> Bool {
+        guard case .complete(let scene) = run.state, await run.deleteCompletedScene() else {
+            return false
+        }
+        remove(run)
+        notice = HomeNotice(title: "Scene deleted", detail: "\(scene.displayTitle) and its files are gone.", isError: false)
+        return true
+    }
+
+    /// A new capture at the top of the list, saving.
+    private func add(_ store: CaptureStore, _ run: CaptureStore.Run) -> CaptureRun {
+        let newRun = CaptureRun(store: store, run: run, state: .running(RunProgress(step: .saving)))
+        watch(newRun)
+        runs.insert(newRun, at: 0)
+        return newRun
+    }
+
+    private func remove(_ run: CaptureRun) {
+        runs.removeAll { $0 === run }
+    }
+
+    private func watch(_ run: CaptureRun) {
+        run.onSlotFreed = { [weak self] in
+            self?.resumeQueued()
+        }
+    }
+
+    /// A scene stopped processing, which frees one of the account's slots:
+    /// the oldest capture the API refused with queue_full tries again.
+    private func resumeQueued() {
+        // Newest first, so the last is the oldest.
+        runs.last { $0.isWaitingForSlot }?.resume()
+    }
+
+    // MARK: - Scanning helpers
+
+    private func posesCaptured(_ count: Int) {
+        poseCount = count
+        frameCount = scanner.totalFrameCount
+        // A haptic tick every few poses.
+        if count > lastPoseTick, count % Self.posesPerTick == 0 {
+            haptics.impactOccurred(intensity: 0.7)
+            lastPoseTick = count
+        }
+    }
+
+    private func tick() {
+        guard let scanStart else {
+            return
+        }
+        elapsed = Date().timeIntervalSince(scanStart)
+        frameCount = scanner.totalFrameCount
+    }
+
+    private func resetScanNumbers() {
+        lastPoseTick = 0
+        poseCount = 0
+        frameCount = 0
+        elapsed = 0
+        tracking = nil
+    }
+
+    private func stopScanTimers() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        durationTimer?.invalidate()
+        durationTimer = nil
+        trackingTask?.cancel()
+        trackingTask = nil
+    }
+
+    private func startTrackingMonitor() {
+        trackingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.scanState == .scanning else {
+                    return
+                }
+                if let camera = self.scanner.session?.currentFrame?.camera {
+                    self.tracking = self.status(of: camera.trackingState)
+                }
+                try? await Task.sleep(for: Self.trackingPollInterval)
+            }
+        }
+    }
+
+    private func status(of state: ARCamera.TrackingState) -> TrackingStatus {
+        switch state {
+        case .normal:
+            return TrackingStatus(text: "Tracking well", dot: .done)
+        case .notAvailable:
+            return TrackingStatus(text: "Tracking lost", dot: .failed)
+        case .limited(let reason):
+            switch reason {
+            case .initializing:
+                return TrackingStatus(text: "Starting up…", dot: .waiting)
+            case .excessiveMotion:
+                haptics.impactOccurred(intensity: 0.8)
+                return TrackingStatus(text: "Slow down", dot: .waiting)
+            case .insufficientFeatures:
+                return TrackingStatus(text: "Needs more detail", dot: .waiting)
+            case .relocalizing:
+                return TrackingStatus(text: "Relocalizing…", dot: .waiting)
+            @unknown default:
+                return TrackingStatus(text: "Limited tracking", dot: .waiting)
+            }
+        }
+    }
+
+    private static func title(for date: Date) -> String {
+        "Capture " + date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+// MARK: - CaptureRun
+
+/// One capture, from the saved file to its scene. Each has its own client,
+/// so the upload bytes it shows are its own, and its own folder, so it
+/// resumes after a relaunch.
+@MainActor
+final class CaptureRun: ObservableObject, Identifiable {
+
+    /// The capture's folder name.
+    let id: String
+    let title: String
+
+    @Published private(set) var state: RunState
+    /// The scene's thumbnail, once the API has one.
+    @Published private(set) var thumbnail: UIImage?
+    @Published private(set) var isDeleting = false
+    /// Why the last delete failed, shown on the complete screen.
+    @Published var deleteError: String?
+
+    /// Called when this run's scene stops processing, complete or failed.
+    var onSlotFreed: (() -> Void)?
+
+    // MARK: - Splat3D Integration: Client Setup
+    private let client: SplatClient?
+    /// The client's session, which keeps its delegate until it is ended.
+    private let session: URLSession?
+    /// Watches the client's session, for the upload's bytes.
+    private let transfers: TransferWatcher
+    private let store: CaptureStore
+
+    private var runTask: Task<Void, Never>?
+    /// Bumped by every run and by discarding, so a cancelled run that ends
+    /// after another started (or after a discard) changes nothing.
+    private var runGeneration = 0
+    private var uploadWatch: Task<Void, Never>?
+    private var thumbnailTask: Task<Void, Never>?
+    private var isLoadingThumbnail = false
+    /// The status the last thumbnail attempt was made at.
+    private var thumbnailTriedAt: SceneStatus?
+
+    /// The run's scene, from the moment the API created it.
+    private var sceneID: String?
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    /// Who cancels the running task, if it is cancelled.
+    private var canceller = RunOutcome.Canceller.app
+
+    private static let uploadPollInterval: Duration = .milliseconds(250)
+    /// createAndProcess reports .uploading at 0% before the upload and 100% after.
+    private static let uploadStarted: Double = 0
+    private static let uploadFinished: Double = 100
+
+    /// A run with a client of its own, on a session of its own.
+    convenience init(store: CaptureStore, run: CaptureStore.Run, state: RunState) {
+        let transfers = TransferWatcher()
+        let session = URLSession(configuration: .default, delegate: transfers, delegateQueue: nil)
+        self.init(
+            client: apiKey.map { SplatClient(apiKey: $0, baseURL: apiBaseURL, session: session) },
+            session: session,
+            transfers: transfers,
+            store: store,
+            run: run,
+            state: state
+        )
+    }
+
+    private init(
+        client: SplatClient?,
+        session: URLSession?,
+        transfers: TransferWatcher,
+        store: CaptureStore,
+        run: CaptureStore.Run,
+        state: RunState
+    ) {
+        self.id = store.directory.lastPathComponent
+        self.title = run.title
+        self.client = client
+        self.session = session
+        self.transfers = transfers
+        self.store = store
+        self.state = state
+        if case .paused(let paused) = state {
+            sceneID = paused.sceneID
+        }
+    }
+
+    deinit {
+        // Tasks already sent finish; the session then lets go of its delegate.
+        session?.finishTasksAndInvalidate()
+    }
+
+    /// Paused by queue_full: the account had as many scenes processing as
+    /// its plan allows.
+    var isWaitingForSlot: Bool {
+        guard case .paused(let paused) = state, case .queueFull = paused.cause else {
+            return false
+        }
+        return true
+    }
+
+    // MARK: - App lifecycle
+
+    /// The app is in front again: a run iOS stopped in the background, or
+    /// the app was killed in, picks up.
+    func appBecameActive() {
+        guard case .paused(let paused) = state, paused.cause == .backgrounded || paused.cause == .appClosed else {
+            return
+        }
+        resume()
+    }
+
+    /// The device is online again: a run the network stopped picks up.
+    func networkReturned() {
+        guard case .paused(let paused) = state, paused.cause == .connection else {
+            return
+        }
+        resume()
     }
 
     // MARK: - Running
 
     /// Create a scene for the saved capture and see it through.
-    private func uploadSavedCapture() {
+    func upload() {
         guard let run = store.loadRun(), let launch = try? store.loadLaunch() else {
             fail(Self.captureUnreadable(sceneID: nil))
             return
@@ -516,7 +749,7 @@ final class CaptureModel: ObservableObject {
 
         // The scene was never created: start it from the saved capture.
         guard let sceneID = paused.sceneID else {
-            uploadSavedCapture()
+            upload()
             return
         }
 
@@ -590,60 +823,43 @@ final class CaptureModel: ObservableObject {
         if case .failed(let failed) = state, let oldScene = failed.sceneID {
             deleteUnlaunched(oldScene)
         }
-        uploadSavedCapture()
+        upload()
     }
 
     /// Process the saved capture again, as a new scene that is charged.
     func processAgain() {
-        uploadSavedCapture()
+        upload()
     }
 
-    /// Forget the capture. A scene already created stays in Scenes, unless
-    /// the API refused it before launching it.
+    /// Stop and forget the capture's files. A scene already created stays in
+    /// Scenes, unless the API refused it before launching it.
     func discard() {
         if case .failed(let failed) = state, failed.leftoverScene == .delete, let scene = failed.sceneID {
             deleteUnlaunched(scene)
         }
         runGeneration += 1
         runTask?.cancel()
+        uploadWatch?.cancel()
+        thumbnailTask?.cancel()
         endBackgroundTime()
         store.clear()
-        reset()
     }
 
     /// Delete a scene the API never launched, so nothing was charged for it.
     /// Best effort: if it fails, the scene stays in Scenes as Uploading.
     private func deleteUnlaunched(_ sceneID: String) {
-        guard let client else {
-            return
-        }
+        // Holds this run until the delete is done: its deinit ends the
+        // client's session.
         Task {
-            try? await client.deleteScene(id: sceneID)
+            try? await self.client?.deleteScene(id: sceneID)
         }
-    }
-
-    /// Back to the start screen.
-    func reset() {
-        runTask = nil
-        uploadWatch?.cancel()
-        thumbnailTask?.cancel()
-        isLoadingThumbnail = false
-        thumbnailTriedAt = nil
-        sceneID = nil
-        thumbnail = nil
-        deleteError = nil
-        poseCount = 0
-        frameCount = 0
-        elapsed = 0
-        tracking = nil
-        state = .idle
     }
 
     /// Run one SDK call to its outcome, with background time while it runs.
     private func perform(from progress: RunProgress, _ operation: @escaping @MainActor (SplatClient) async throws -> SplatScene) {
         guard let client else {
-            reset()
-            notice = HomeNotice(title: "No API key", detail: missingAPIKeyMessage)
+            // A build without a key, finding captures an earlier build kept.
+            state = .paused(PausedRun(sceneID: sceneID, phase: nil, cause: .other("No API key. \(missingAPIKeyMessage)"), interruption: nil))
             return
         }
 
@@ -727,6 +943,15 @@ final class CaptureModel: ObservableObject {
         }
     }
 
+    /// Whether the scene is processing, so it holds one of the account's
+    /// slots.
+    private var isProcessing: Bool {
+        guard case .running(let progress) = state else {
+            return false
+        }
+        return progress.step == .processing
+    }
+
     private func finish(_ scene: SplatScene) {
         endBackgroundTime()
         uploadWatch?.cancel()
@@ -735,6 +960,7 @@ final class CaptureModel: ObservableObject {
         state = .complete(scene)
         loadThumbnail(for: scene.id)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        onSlotFreed?()
     }
 
     private func stop(with error: Error) {
@@ -756,12 +982,17 @@ final class CaptureModel: ObservableObject {
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 
-    private func fail(_ failed: FailedRun) {
+    /// End the run for good, e.g. when its recording or copy failed.
+    func fail(_ failed: FailedRun) {
+        let freesSlot = isProcessing
         state = .failed(failed)
         // Kept with the capture, which Upload again and Process again still
         // need: a relaunch shows this screen, not "A capture is waiting".
         try? store.saveFailure(failed)
         UINotificationFeedbackGenerator().notificationOccurred(.error)
+        if freesSlot {
+            onSlotFreed?()
+        }
     }
 
     // MARK: - Background time
@@ -820,7 +1051,7 @@ final class CaptureModel: ObservableObject {
                 return
             }
             self.isLoadingThumbnail = false
-            // Only for the scene still on screen.
+            // Only for the run's current scene.
             guard self.sceneID == sceneID, let data, let image = UIImage(data: data) else {
                 return
             }
@@ -830,9 +1061,11 @@ final class CaptureModel: ObservableObject {
 
     // MARK: - Delete
 
-    func deleteCompletedScene() async {
+    /// Delete the complete scene.
+    /// - Returns: whether it was deleted; if not, deleteError says why.
+    func deleteCompletedScene() async -> Bool {
         guard case .complete(let scene) = state, let client else {
-            return
+            return false
         }
         isDeleting = true
         deleteError = nil
@@ -843,82 +1076,12 @@ final class CaptureModel: ObservableObject {
             try await client.deleteScene(id: scene.id)
         } catch {
             deleteError = error.localizedDescription
-            return
+            return false
         }
-        reset()
-        notice = HomeNotice(title: "Scene deleted", detail: "\(scene.displayTitle) and its files are gone.", isError: false)
-    }
-
-    // MARK: - Scanning helpers
-
-    private func posesCaptured(_ count: Int) {
-        poseCount = count
-        frameCount = scanner.totalFrameCount
-        // A haptic tick every few poses.
-        if count > lastPoseTick, count % Self.posesPerTick == 0 {
-            haptics.impactOccurred(intensity: 0.7)
-            lastPoseTick = count
-        }
-    }
-
-    private func tick() {
-        guard let scanStart else {
-            return
-        }
-        elapsed = Date().timeIntervalSince(scanStart)
-        frameCount = scanner.totalFrameCount
-    }
-
-    private func stopScanTimers() {
-        UIApplication.shared.isIdleTimerDisabled = false
-        durationTimer?.invalidate()
-        durationTimer = nil
-        trackingTask?.cancel()
-        trackingTask = nil
-    }
-
-    private func startTrackingMonitor() {
-        trackingTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self, case .scanning = self.state else {
-                    return
-                }
-                if let camera = self.scanner.session?.currentFrame?.camera {
-                    self.tracking = self.status(of: camera.trackingState)
-                }
-                try? await Task.sleep(for: Self.trackingPollInterval)
-            }
-        }
-    }
-
-    private func status(of state: ARCamera.TrackingState) -> TrackingStatus {
-        switch state {
-        case .normal:
-            return TrackingStatus(text: "Tracking well", dot: .done)
-        case .notAvailable:
-            return TrackingStatus(text: "Tracking lost", dot: .failed)
-        case .limited(let reason):
-            switch reason {
-            case .initializing:
-                return TrackingStatus(text: "Starting up…", dot: .waiting)
-            case .excessiveMotion:
-                haptics.impactOccurred(intensity: 0.8)
-                return TrackingStatus(text: "Slow down", dot: .waiting)
-            case .insufficientFeatures:
-                return TrackingStatus(text: "Needs more detail", dot: .waiting)
-            case .relocalizing:
-                return TrackingStatus(text: "Relocalizing…", dot: .waiting)
-            @unknown default:
-                return TrackingStatus(text: "Limited tracking", dot: .waiting)
-            }
-        }
+        return true
     }
 
     // MARK: - Helpers
-
-    private static func title(for date: Date) -> String {
-        "Capture " + date.formatted(date: .abbreviated, time: .shortened)
-    }
 
     /// Where an interrupted run picks up: resume launches first after an
     /// upload or launch stopped.
@@ -934,6 +1097,18 @@ final class CaptureModel: ObservableObject {
             sceneID: sceneID,
             retry: .impossible
         )
+    }
+}
+
+/// Equal only to itself, for navigation: no two captures are the same.
+extension CaptureRun: Hashable {
+
+    nonisolated static func == (lhs: CaptureRun, rhs: CaptureRun) -> Bool {
+        lhs === rhs
+    }
+
+    nonisolated func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(self))
     }
 }
 
@@ -1295,8 +1470,6 @@ extension ScenePreset {
 
 #if DEBUG
 extension CaptureModel {
-    /// A model in a fixed state, for PreviewHarness. It has no client, so
-    /// nothing it shows can reach the API.
     /// The device and capture a preview pretends to have.
     struct PreviewSetup {
         var hasLiDAR = true
@@ -1305,24 +1478,34 @@ extension CaptureModel {
         var scanning: (poses: Int, frames: Int, elapsed: TimeInterval, tracking: TrackingStatus?)?
     }
 
-    static func preview(_ state: CaptureState, _ setup: PreviewSetup = PreviewSetup()) -> CaptureModel {
+    /// A model in a fixed state, for PreviewHarness. Its runs have no
+    /// client, so nothing it shows can reach the API.
+    static func preview(_ setup: PreviewSetup = PreviewSetup(), runs: [CaptureRun] = []) -> CaptureModel {
         let model = CaptureModel(
-            client: nil,
             hasAPIKey: setup.hasAPIKey,
             hasLiDAR: setup.hasLiDAR,
             cameraAccess: setup.cameraAccess,
-            store: CaptureStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("PreviewCapture")),
-            transfers: TransferWatcher(),
-            state: state
+            library: CaptureLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent("PreviewCaptures")),
+            runs: runs
         )
         model.isPreview = true
         if let scanning = setup.scanning {
+            model.scanState = .scanning
             model.poseCount = scanning.poses
             model.frameCount = scanning.frames
             model.elapsed = scanning.elapsed
             model.tracking = scanning.tracking
         }
         return model
+    }
+}
+
+extension CaptureRun {
+    /// A run in a fixed state, for PreviewHarness, with no client.
+    static func preview(_ state: RunState, title: String = "Capture Dec 5, 2026 at 3:41 PM") -> CaptureRun {
+        let store = CaptureLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent("PreviewCaptures")).newStore()
+        let run = CaptureStore.Run(sceneID: nil, preset: .fast, title: title, createdAt: Date())
+        return CaptureRun(client: nil, session: nil, transfers: TransferWatcher(), store: store, run: run, state: state)
     }
 }
 #endif

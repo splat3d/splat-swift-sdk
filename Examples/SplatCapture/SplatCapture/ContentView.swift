@@ -186,6 +186,8 @@ enum Route: Hashable {
     case recentScenes
     /// A complete scene, for the viewer and its info sheet.
     case viewer(SplatScene)
+    /// One capture on this phone, at whatever state it is in.
+    case run(CaptureRun)
 
     // SplatScene is Equatable but not Hashable. Equal scenes share an ID,
     // so hashing the ID keeps equal routes' hashes equal.
@@ -196,6 +198,8 @@ enum Route: Hashable {
             break
         case .viewer(let scene):
             hasher.combine(scene.id)
+        case .run(let run):
+            hasher.combine(run)
         }
     }
 }
@@ -212,8 +216,9 @@ struct ContentView: View {
     }
 }
 
-/// The app's screens for one capture model: scanning full screen, and every
-/// other state on a navigation stack with Scenes and the viewer.
+/// The app's screens for one capture model: scanning full screen, and the
+/// start screen on a navigation stack with each capture, Scenes and the
+/// viewer.
 struct CaptureRoot: View {
 
     @ObservedObject var model: CaptureModel
@@ -225,13 +230,13 @@ struct CaptureRoot: View {
 
     var body: some View {
         Group {
-            if case .scanning = model.state {
+            if model.scanState == .scanning {
                 ScanningView(model: model, preset: preset)
             } else {
                 NavigationStack {
                     // Each screen sets its own title: large on the start
                     // screen, inline on the rest.
-                    screen
+                    HomeView(model: model, preset: $preset)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 NavigationLink(value: Route.recentScenes) {
@@ -245,6 +250,8 @@ struct CaptureRoot: View {
                                 RecentScenesView()
                             case .viewer(let scene):
                                 SceneViewerScreen(scene: scene)
+                            case .run(let run):
+                                RunScreen(model: model, run: run, connectivity: connectivity)
                             }
                         }
                 }
@@ -266,45 +273,14 @@ struct CaptureRoot: View {
             Task { await model.importFiles([url], preset: preset) }
         }
     }
-
-    @ViewBuilder
-    private var screen: some View {
-        switch model.state {
-        case .idle, .scanning:
-            HomeView(model: model, preset: $preset)
-        case .running(let progress):
-            RunningView(progress: progress, thumbnail: model.thumbnail, isOnline: connectivity.isOnline)
-        case .paused(let paused):
-            PausedView(
-                paused: paused,
-                isOnline: connectivity.isOnline,
-                onResume: { model.resume() },
-                onDiscard: { model.discard() }
-            )
-        case .failed(let failed):
-            FailedView(
-                failed: failed,
-                onUploadAgain: { model.uploadAgain() },
-                onProcessAgain: { model.processAgain() },
-                onDiscard: { model.discard() }
-            )
-        case .complete(let scene):
-            CompleteView(
-                scene: scene,
-                thumbnail: model.thumbnail,
-                isDeleting: model.isDeleting,
-                deleteError: model.deleteError,
-                onDelete: { Task { await model.deleteCompletedScene() } },
-                onNewCapture: { model.reset() }
-            )
-        }
-    }
 }
 
 // MARK: - Home
 
-/// The start screen: preset, readiness checks, and Start capture. Anything
-/// that stops a capture says why and what to do, and Scenes stays open.
+/// The start screen: the captures on this phone, preset, readiness checks,
+/// and Start capture, which a capture uploading or processing doesn't stop.
+/// Anything that stops a capture says why and what to do, and Scenes stays
+/// open.
 struct HomeView: View {
 
     @ObservedObject var model: CaptureModel
@@ -330,6 +306,20 @@ struct HomeView: View {
             }
 
             blocker
+
+            if !model.runs.isEmpty {
+                Section {
+                    ForEach(model.runs) { run in
+                        NavigationLink(value: Route.run(run)) {
+                            RunRow(run: run)
+                        }
+                    }
+                } header: {
+                    Text("Captures")
+                } footer: {
+                    Text("Each keeps going while you scan the next.")
+                }
+            }
 
             Section {
                 presetRows
@@ -432,8 +422,9 @@ struct HomeView: View {
         model.cameraAccess == .denied || model.cameraAccess == .restricted
     }
 
+    /// Off while the last scan's video is being finished.
     private var canCapture: Bool {
-        model.hasAPIKey && model.hasLiDAR && !cameraDenied
+        model.hasAPIKey && model.hasLiDAR && !cameraDenied && model.scanState == .idle
     }
 
     private var cameraDot: DotState {
