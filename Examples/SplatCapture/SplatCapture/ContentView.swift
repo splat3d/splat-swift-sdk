@@ -30,6 +30,20 @@ let apiKey: String? = {
     return key
 }()
 
+/// The API this build talks to: `https://` + `SPLAT_API_HOST` when
+/// Secrets.xcconfig sets it (e.g. a staging Worker, whose key it then needs),
+/// else api.splat-3d.com. A host, not a URL: an xcconfig value ends at `//`.
+let apiBaseURL: URL = {
+    guard let host = Bundle.main.object(forInfoDictionaryKey: "SplatAPIHost") as? String,
+          !host.isEmpty,
+          let url = URL(string: "https://\(host)") else {
+        return productionAPIURL
+    }
+    return url
+}()
+
+private let productionAPIURL = URL(string: "https://api.splat-3d.com")!
+
 /// What to do when no key is set, under a title that says so.
 let missingAPIKeyMessage = """
     Copy Examples/SplatCapture/Secrets.example.xcconfig to Secrets.xcconfig, \
@@ -247,6 +261,10 @@ struct CaptureRoot: View {
                 model.networkReturned()
             }
         }
+        // An .insv shared to the app (Open in, AirDrop) arrives here.
+        .onOpenURL { url in
+            Task { await model.importFiles([url], preset: preset) }
+        }
     }
 
     @ViewBuilder
@@ -293,6 +311,7 @@ struct HomeView: View {
     @Binding var preset: ScenePreset
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var isImporting = false
 
     var body: some View {
         // Titled by what it does: the app's name is on the Home Screen.
@@ -331,6 +350,14 @@ struct HomeView: View {
                     StatusLabel(state: model.hasAPIKey ? .done : .failed, text: model.hasAPIKey ? "Set" : "Missing")
                 }
             }
+
+            Section {
+                Text("An Insta360 video (.insv), or \(Import360.minimumPhotos) or more Insta360 photos (.insp), with the preset above. No LiDAR or camera needed.")
+            } header: {
+                Text("360° camera")
+            } footer: {
+                Text("Plug the camera's microSD card into the phone with a USB-C card reader and pick the files from it in Files, or AirDrop them from a computer.")
+            }
         } actions: {
             // Scenes is in the toolbar.
             Button("Start capture") {
@@ -338,6 +365,29 @@ struct HomeView: View {
             }
             .actionStyle(.primary)
             .disabled(!canCapture)
+
+            Button("Import 360° files") {
+                isImporting = true
+            }
+            .actionStyle(.secondary)
+            .disabled(!model.hasAPIKey)
+        }
+        .fileImporter(
+            isPresented: $isImporting,
+            allowedContentTypes: Import360.pickableTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            picked(result)
+        }
+    }
+
+    /// Hand picked files to the model, which says what it can't upload.
+    private func picked(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            Task { await model.importFiles(urls, preset: preset) }
+        case .failure(let error):
+            model.notice = HomeNotice(title: "Couldn't open the files", detail: error.localizedDescription)
         }
     }
 

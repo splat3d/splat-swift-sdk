@@ -8,6 +8,62 @@
 	<string>SplatCapture needs motion data to track camera poses for 3D reconstruction.</string>
 	<key>SplatAPIKey</key>
 	<string>$(SPLAT_API_KEY)</string>
+	<key>SplatAPIHost</key>
+	<string>$(SPLAT_API_HOST)</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Insta360 360° video</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.splat3d.insta360-video</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.splat3d.insta360-video</string>
+			<key>UTTypeDescription</key>
+			<string>Insta360 360° video</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.movie</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>insv</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.splat3d.insta360-photo</string>
+			<key>UTTypeDescription</key>
+			<string>Insta360 360° photo</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.image</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>insp</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 	<key>UIAppFonts</key>
 	<array>
 		<string>HankenGrotesk-Variable.ttf</string>

@@ -258,7 +258,7 @@ final class CaptureModel: ObservableObject {
         } ?? .idle
 
         self.init(
-            client: apiKey.map { SplatClient(apiKey: $0, session: session) },
+            client: apiKey.map { SplatClient(apiKey: $0, baseURL: apiBaseURL, session: session) },
             hasAPIKey: apiKey != nil,
             hasLiDAR: ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh),
             cameraAccess: AVCaptureDevice.authorizationStatus(for: .video),
@@ -391,6 +391,53 @@ final class CaptureModel: ObservableObject {
         uploadSavedCapture()
     }
 
+    /// Upload 360° camera files picked in Files or shared to the app: one
+    /// Insta360 .insv, a set of .insp photos (zipped here) or a zip. They are
+    /// copied in first, so a relaunch resumes from the copy, then go up as a
+    /// scan does, without poses.
+    func importFiles(_ urls: [URL], preset: ScenePreset) async {
+        // Only from the start screen: a run in progress keeps its own files.
+        guard hasAPIKey, case .idle = state, !urls.isEmpty else {
+            return
+        }
+        defer {
+            Import360.removeInboxCopies(urls)
+        }
+
+        let source: ImportSource
+        do {
+            source = try Import360.source(for: urls)
+        } catch let refusal as ImportRefusal {
+            notice = HomeNotice(title: refusal.title, detail: refusal.detail)
+            return
+        } catch {
+            notice = HomeNotice(title: "Couldn't import", detail: error.localizedDescription)
+            return
+        }
+
+        notice = nil
+        state = .running(RunProgress(step: .saving))
+        let run = CaptureStore.Run(
+            sceneID: nil,
+            preset: preset,
+            title: Import360.title(for: source),
+            createdAt: Date(),
+            sourceName: Import360.keptName(for: source)
+        )
+
+        // A clip is often gigabytes: copy it off the main actor.
+        let store = self.store
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try store.save(imported: source, run: run)
+            }.value
+        } catch {
+            fail(FailedRun(title: "Couldn't copy the files", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
+            return
+        }
+        uploadSavedCapture()
+    }
+
     /// Stop recording and throw the scan away: nothing is saved or sent.
     func cancelScan() async {
         stopScanTimers()
@@ -429,7 +476,7 @@ final class CaptureModel: ObservableObject {
         // come back from disk, so a resume after a relaunch sends exactly
         // the same launch.
         try await client.createAndProcess(
-            videoURL: store.videoURL,
+            videoURL: store.sourceURL(for: run),
             title: run.title,
             preset: run.preset.params,
             arkitPoses: launch.poses,

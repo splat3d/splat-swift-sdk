@@ -18,6 +18,7 @@
 		A1000021229F0001 /* SplatKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1000023229F0001 /* SplatKit */; };
 		A1000024229F0001 /* CaptureModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000025229F0001 /* CaptureModel.swift */; };
 		A1000026229F0001 /* CaptureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000027229F0001 /* CaptureStore.swift */; };
+		A10000F0229F0001 /* Import360.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000F1229F0001 /* Import360.swift */; };
 		A1000028229F0001 /* RunViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000029229F0001 /* RunViews.swift */; };
 		A100002A229F0001 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100002B229F0001 /* Theme.swift */; };
 		A100002C229F0001 /* PreviewHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100002D229F0001 /* PreviewHarness.swift */; };
@@ -40,6 +41,7 @@
 		A1000020229F0001 /* RecentScenesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentScenesView.swift; sourceTree = "<group>"; };
 		A1000025229F0001 /* CaptureModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CaptureModel.swift"; sourceTree = "<group>"; };
 		A1000027229F0001 /* CaptureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CaptureStore.swift"; sourceTree = "<group>"; };
+		A10000F1229F0001 /* Import360.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Import360.swift"; sourceTree = "<group>"; };
 		A1000029229F0001 /* RunViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunViews.swift"; sourceTree = "<group>"; };
 		A100002B229F0001 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Theme.swift"; sourceTree = "<group>"; };
 		A100002D229F0001 /* PreviewHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PreviewHarness.swift"; sourceTree = "<group>"; };
@@ -78,6 +80,7 @@
 				A1000004229F0001 /* ContentView.swift */,
 				A1000025229F0001 /* CaptureModel.swift */,
 				A1000027229F0001 /* CaptureStore.swift */,
+				A10000F1229F0001 /* Import360.swift */,
 				A1000029229F0001 /* RunViews.swift */,
 				A1000020229F0001 /* RecentScenesView.swift */,
 				A100001E229F0001 /* SceneViewer.swift */,
@@ -195,6 +198,7 @@
 				A100001B229F0001 /* SplatWorldView.swift in Sources */,
 				A1000024229F0001 /* CaptureModel.swift in Sources */,
 				A1000026229F0001 /* CaptureStore.swift in Sources */,
+				A10000F0229F0001 /* Import360.swift in Sources */,
 				A1000028229F0001 /* RunViews.swift in Sources */,
 				A100002A229F0001 /* Theme.swift in Sources */,
 				A100002C229F0001 /* PreviewHarness.swift in Sources */,

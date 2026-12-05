@@ -2,6 +2,16 @@
 
 All notable changes to Splat3D. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- An Insta360 `.insv` file uploads as `video/x-insv`, in the create request's
+  `content_type` and the upload's `Content-Type`. The extension is matched
+  without regard to case; every other file stays `video/mp4`.
+- A `.zip` passed to `createAndProcess` uploads as `application/zip`, so a set
+  of photos, Insta360 `.insp` photos included, can be sent as one scene.
+
 ## 1.1.0
 
 ### Added
