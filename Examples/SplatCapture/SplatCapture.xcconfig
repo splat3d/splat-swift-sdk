@@ -9,6 +9,10 @@
 
 SPLAT_API_KEY =
 
+// The API host, without https://. Empty means api.splat-3d.com. Set it in
+// Secrets.xcconfig to try another deployment, with a key from that one.
+SPLAT_API_HOST =
+
 // The version people see, and the build number. TestFlight refuses a build
 // number it has seen for this version: raise it for every upload.
 MARKETING_VERSION = 1.0.0

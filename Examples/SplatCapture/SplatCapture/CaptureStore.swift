@@ -10,7 +10,8 @@ import Splat3D
 // scene ID the moment onSceneCreated passes it.
 //
 //   Application Support/Capture/
-//     capture.mp4   the video SplatScanner recorded (needed to upload again)
+//     capture.mp4   the video SplatScanner recorded (needed to upload again),
+//                   or an imported capture.insv or capture.zip (Import360)
 //     launch.json   ARKit poses and LiDAR points, what the launch resends
 //     run.json      preset, title, the scene ID once it exists, and how
 //                   the run failed if it did
@@ -30,11 +31,15 @@ struct CaptureStore {
         let createdAt: Date
         /// Set when the run ended for good: a relaunch shows it again.
         var failure: FailedRun?
+        /// The kept file's name when it isn't a scan's capture.mp4: an
+        /// imported 360° file. Its extension sets the upload's type.
+        var sourceName: String?
     }
 
     /// What resume must resend exactly.
     struct Launch: Codable {
-        let poses: [ARKitPose]
+        /// `nil` for an imported file: it has no ARKit poses.
+        let poses: [ARKitPose]?
         let lidarPoints: [[Float]]?
     }
 
@@ -50,8 +55,9 @@ struct CaptureStore {
         directory: URL.applicationSupportDirectory.appendingPathComponent(folderName, isDirectory: true)
     )
 
-    var videoURL: URL {
-        directory.appendingPathComponent(Self.videoName)
+    /// The kept file a run uploads: the scan's video, or an imported file.
+    func sourceURL(for run: Run) -> URL {
+        directory.appendingPathComponent(run.sourceName ?? Self.videoName)
     }
 
     private var launchURL: URL {
@@ -70,9 +76,27 @@ struct CaptureStore {
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         try excludeFromBackup()
 
-        try files.moveItem(at: video, to: videoURL)
+        try files.moveItem(at: video, to: sourceURL(for: run))
         try JSONEncoder().encode(launch).write(to: launchURL, options: .atomic)
         try write(run)
+    }
+
+    /// Keep an imported 360° file: copies it in (zipping photos), with no
+    /// poses to launch with. Replaces any capture kept before; a copy that
+    /// fails, e.g. on a full disk, leaves nothing behind.
+    func save(imported source: ImportSource, run: Run) throws {
+        clear()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try excludeFromBackup()
+
+            try Import360.copy(source, to: sourceURL(for: run))
+            try JSONEncoder().encode(Launch(poses: nil, lidarPoints: nil)).write(to: launchURL, options: .atomic)
+            try write(run)
+        } catch {
+            clear()
+            throw error
+        }
     }
 
     /// Record the scene ID, the moment the API has created the scene.
