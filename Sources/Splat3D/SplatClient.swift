@@ -331,9 +331,9 @@ public final class SplatClient: Sendable {
 
     /// Upload a video file to a presigned R2 URL.
     ///
-    /// The upload is a raw HTTP PUT with `Content-Type: video/mp4`, or
-    /// `video/x-insv` for an Insta360 `.insv` file (the extension is matched
-    /// without regard to case).
+    /// The upload is a raw HTTP PUT with `Content-Type: video/mp4`,
+    /// `video/x-insv` for an Insta360 `.insv` file, or `application/zip` for a
+    /// `.zip` of photos (the extension is matched without regard to case).
     ///
     /// - Parameters:
     ///   - fileURL: Local file URL of the video to upload.
@@ -349,15 +349,22 @@ public final class SplatClient: Sendable {
 
     private static let mp4ContentType = "video/mp4"
     private static let insvContentType = "video/x-insv"
+    private static let zipContentType = "application/zip"
     private static let insvExtension = "insv"
+    private static let zipExtension = "zip"
 
     /// The label a file's upload carries: Insta360 `.insv` is `video/x-insv`
-    /// so the server can tell 360 video; everything else stays `video/mp4`.
+    /// so the server can tell 360 video, a `.zip` of photos is
+    /// `application/zip`, and everything else stays `video/mp4`.
     static func uploadContentType(for fileURL: URL) -> String {
-        if fileURL.pathExtension.lowercased() == insvExtension {
+        switch fileURL.pathExtension.lowercased() {
+        case insvExtension:
             return insvContentType
+        case zipExtension:
+            return zipContentType
+        default:
+            return mp4ContentType
         }
-        return mp4ContentType
     }
 
     // MARK: - Process Scene
@@ -748,7 +755,8 @@ public final class SplatClient: Sendable {
     /// ``resume(sceneID:preset:arkitPoses:lidarPoints:onProgress:)``.
     ///
     /// - Parameters:
-    ///   - videoURL: Local file URL of the video to upload.
+    ///   - videoURL: Local file URL of the video to upload, or of a `.zip` of
+    ///     photos, such as Insta360 `.insp` photos for a 360° scene.
     ///   - title: Optional title for the scene.
     ///   - preset: Processing quality preset. Defaults to `.standard`.
     ///   - arkitPoses: Optional ARKit camera poses to skip SfM.

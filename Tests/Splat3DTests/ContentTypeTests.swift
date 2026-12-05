@@ -3,8 +3,9 @@ import XCTest
 
 // MARK: - Upload content type
 //
-// An Insta360 `.insv` upload is labelled `video/x-insv`, in the create body
-// and on the upload PUT. Every other file stays `video/mp4`.
+// An Insta360 `.insv` upload is labelled `video/x-insv`, and a `.zip` of
+// photos `application/zip`, in the create body and on the upload PUT. Every
+// other file stays `video/mp4`.
 
 extension SplatClientTests {
 
@@ -28,6 +29,8 @@ extension SplatClientTests {
         let cases: [(String, String)] = [
             ("a.insv", "video/x-insv"),
             ("a.INSV", "video/x-insv"),
+            ("photos.zip", "application/zip"),
+            ("photos.ZIP", "application/zip"),
             ("a.mp4", "video/mp4"),
             ("a.mov", "video/mp4"),
             ("capture", "video/mp4"),
@@ -48,6 +51,18 @@ extension SplatClientTests {
         XCTAssertEqual(try createBodyContentType(), "video/x-insv")
         let put = MockURLProtocol.requests(to: "/upload").first
         XCTAssertEqual(put?.value(forHTTPHeaderField: "Content-Type"), "video/x-insv")
+    }
+
+    func testZipIsLabelledInCreateAndUpload() async throws {
+        stubCreateAndUpload()
+        MockURLProtocol.stub("\(Fixture.scenePath)/process", .json(200, Fixture.processAccepted))
+        MockURLProtocol.stub(Fixture.scenePath, .json(200, Fixture.completeScene))
+
+        _ = try await makeClient().createAndProcess(videoURL: try makeFile(named: "insp.zip"))
+
+        XCTAssertEqual(try createBodyContentType(), "application/zip")
+        let put = MockURLProtocol.requests(to: "/upload").first
+        XCTAssertEqual(put?.value(forHTTPHeaderField: "Content-Type"), "application/zip")
     }
 
     func testMp4KeepsVideoMp4InCreateAndUpload() async throws {
