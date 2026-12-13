@@ -16,7 +16,8 @@ twice.
    directories up), and SplatKit `0.1.0-beta.1` from GitHub, which downloads a
    prebuilt XCFramework. For analytics and crash reports it also takes
    `Telemetry/` (a local package), posthog-ios `4.5.5` and sentry-cocoa
-   `9.37.0`, pinned exactly. Xcode resolves them automatically; the first
+   `9.37.0`, pinned exactly. The "Moving fast" check is `Pace/`, another
+   local package. Xcode resolves them automatically; the first
    build needs a network connection.
 3. Select your physical iPhone as the run destination and hit **Run**. The
    app asks you to sign in on splat-3d.com; there is no key to set up.
@@ -109,9 +110,12 @@ the scene and says it can't draw it.
    seconds: the API refuses a shorter video with a 422 `source_unusable`,
    before charging anything. The ring around the stop button fills over
    those 30 seconds, and a line counts them down
-4. The timer is at the top, beside the **tracking** status. When ARKit says
-   the phone moves too fast, a **Slow down** card shows, and VoiceOver
-   says it
+4. The timer is at the top, beside the **tracking** status. When the phone
+   turns or moves fast enough to blur the frames, or ARKit says it moves too
+   fast, the status says **Moving fast**, a **Slow down** card shows, the
+   phone taps once, and VoiceOver says it. Debug builds show the turn and
+   move blur, the turn rate and the speed under the top bar, for tuning the
+   limit in `Pace/Sources/CapturePace/PaceCheck.swift`
 5. Tap the stop button when done, or the close button (top left) to delete
    the scan without uploading it. Before 30 seconds, Stop asks first and
    shows the time recorded: **Keep recording**, or **Discard scan**, which
@@ -305,6 +309,7 @@ Key sections are marked with `// MARK: - Splat3D Integration` comments:
 | `Theme.swift` | Splat3D's look: colors, type, cards, glass buttons and surfaces, the mark |
 | `PreviewHarness.swift` | Debug only: every state, with made-up data |
 | `TelemetrySetup.swift`, `Telemetry/` | Analytics and crash reports: the vendors' setup, and the events and their rules (a package with its own tests) |
+| `Pace/` | The "Moving fast" check: the blur of turns and moves, from ARKit's poses (a package with its own tests) |
 
 ## Analytics and crash reports
 

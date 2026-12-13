@@ -1,6 +1,7 @@
 import SwiftUI
 import ARKit
 import AVFoundation
+import CapturePace
 import CaptureTelemetry
 import Network
 import Splat3D
@@ -184,8 +185,12 @@ struct TrackingStatus: Equatable {
 
     let text: String
     let quality: Quality
-    /// ARKit reports excessive motion: the scan screen says Slow down.
+    /// The phone moves too fast, by ARKit or the pace check: the scan
+    /// screen says Slow down.
     var isTooFast = false
+
+    static let trackingWell = TrackingStatus(text: "Tracking well", quality: .good)
+    static let movingFast = TrackingStatus(text: "Moving fast", quality: .limited, isTooFast: true)
 }
 
 // MARK: - Capture length
@@ -242,6 +247,10 @@ final class CaptureModel: ObservableObject {
     @Published private(set) var frameCount = 0
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var tracking: TrackingStatus?
+    #if DEBUG
+    /// The pace check's numbers, on the scan screen while its limits are tuned.
+    @Published private(set) var paceReading: PaceReading?
+    #endif
 
     /// Capture needs LiDAR: SplatScanner records its mesh as points.
     let hasLiDAR: Bool
@@ -275,13 +284,23 @@ final class CaptureModel: ObservableObject {
     private var keyRejectedWhileScanning = false
 
     private let haptics = UIImpactFeedbackGenerator(style: .medium)
+    /// "Moving fast" from the camera's motion, ARKit's own verdict included.
+    private var paceCheck = PaceCheck()
 
     #if DEBUG
     private var isPreview = false
+    /// The frame time the pace readout last changed.
+    private var paceReadingTime: TimeInterval = 0
     #endif
 
     private static let posesPerTick = 5
-    private static let trackingPollInterval: Duration = .milliseconds(500)
+    /// 30 times a second: the pace check measures the motion between the
+    /// frames it sees.
+    private static let trackingPollInterval: Duration = .milliseconds(33)
+    #if DEBUG
+    /// How often the pace readout changes: readable, and no redraw per frame.
+    private static let paceReadingInterval: TimeInterval = 0.25
+    #endif
 
     convenience init(
         credentials: AccountSession.APICredentials,
@@ -610,6 +629,11 @@ final class CaptureModel: ObservableObject {
         frameCount = 0
         elapsed = 0
         tracking = nil
+        paceCheck.reset()
+        #if DEBUG
+        paceReading = nil
+        paceReadingTime = 0
+        #endif
     }
 
     private func stopScanTimers() {
@@ -626,18 +650,77 @@ final class CaptureModel: ObservableObject {
                 guard let self, self.scanState == .scanning else {
                     return
                 }
-                if let camera = self.scanner.session?.currentFrame?.camera {
-                    self.tracking = self.status(of: camera.trackingState)
+                if let frame = self.scanner.session?.currentFrame {
+                    self.track(frame)
                 }
                 try? await Task.sleep(for: Self.trackingPollInterval)
             }
         }
     }
 
+    /// The chip for `frame`. While ARKit trusts its poses, the pace check
+    /// decides "Moving fast", ARKit's excessive motion being one input;
+    /// otherwise ARKit's state shows as it is.
+    private func track(_ frame: ARFrame) {
+        let camera = frame.camera
+
+        guard let arkit = Self.motion(of: camera.trackingState) else {
+            paceCheck.reset()
+            show(status(of: camera.trackingState))
+            return
+        }
+
+        let sample = CameraSample(
+            time: frame.timestamp,
+            transform: camera.transform.columns,
+            exposure: camera.exposureDuration,
+            focalLength: camera.intrinsics.columns.0.x,
+            arkit: arkit
+        )
+        // Once as it starts, not on every poll.
+        if paceCheck.add(sample) == .started {
+            haptics.impactOccurred(intensity: 0.8)
+        }
+        show(paceCheck.isMovingFast ? .movingFast : .trackingWell)
+
+        #if DEBUG
+        showReading(at: frame.timestamp)
+        #endif
+    }
+
+    /// ARKit's verdict on the motion, when it trusts its poses.
+    private static func motion(of state: ARCamera.TrackingState) -> ARKitMotion? {
+        switch state {
+        case .normal:
+            return .fine
+        case .limited(.excessiveMotion):
+            return .excessive
+        default:
+            return nil
+        }
+    }
+
+    /// Publish `status` only when it changes: it is polled 30 times a second.
+    private func show(_ status: TrackingStatus) {
+        if tracking != status {
+            tracking = status
+        }
+    }
+
+    #if DEBUG
+    private func showReading(at time: TimeInterval) {
+        guard time - paceReadingTime >= Self.paceReadingInterval else {
+            return
+        }
+        paceReading = paceCheck.reading
+        paceReadingTime = time
+    }
+    #endif
+
     private func status(of state: ARCamera.TrackingState) -> TrackingStatus {
         switch state {
         case .normal:
-            return TrackingStatus(text: "Tracking well", quality: .good)
+            return .trackingWell
         case .notAvailable:
             return TrackingStatus(text: "Tracking lost", quality: .lost)
         case .limited(let reason):
@@ -645,8 +728,7 @@ final class CaptureModel: ObservableObject {
             case .initializing:
                 return TrackingStatus(text: "Starting up…", quality: .limited)
             case .excessiveMotion:
-                haptics.impactOccurred(intensity: 0.8)
-                return TrackingStatus(text: "Moving fast", quality: .limited, isTooFast: true)
+                return .movingFast
             case .insufficientFeatures:
                 return TrackingStatus(text: "Needs more detail", quality: .limited)
             case .relocalizing:
