@@ -1,6 +1,7 @@
 import SwiftUI
 import ARKit
 import AVFoundation
+import CaptureTelemetry
 import Network
 import Splat3D
 
@@ -360,10 +361,12 @@ final class CaptureModel: ObservableObject {
             try await scanner.start()
         } catch {
             notice = HomeNotice(title: "Couldn't start scanning", detail: error.localizedDescription)
+            Telemetry.shared.record(.failed(stage: .scanStart, code: TelemetryCode.of(error), resumes: false))
             return
         }
 
         scanState = .scanning
+        Telemetry.shared.record(.captureStarted)
         // A hands-off scan touches nothing after Start, and Auto-Lock can be
         // 30 s (Low Power Mode): the API's minimum. A lock would interrupt
         // ARKit mid-scan, so keep the screen on until the scan ends.
@@ -401,6 +404,7 @@ final class CaptureModel: ObservableObject {
         } catch {
             scanState = .idle
             newRun.fail(FailedRun(title: "Recording failed", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
+            Telemetry.shared.record(.failed(stage: .recording, code: TelemetryCode.of(error), resumes: false))
             return
         }
         scanState = .idle
@@ -409,8 +413,10 @@ final class CaptureModel: ObservableObject {
             try store.save(video: capture.videoURL, launch: .init(poses: capture.poses, lidarPoints: capture.lidarPoints), run: run)
         } catch {
             newRun.fail(FailedRun(title: "Couldn't save the capture", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
+            Telemetry.shared.record(.failed(stage: .recording, code: "save_failed", resumes: false))
             return
         }
+        Telemetry.shared.record(.captureFinished(preset: preset.rawValue, seconds: Int(elapsed.rounded())))
         newRun.upload()
     }
 
@@ -431,13 +437,16 @@ final class CaptureModel: ObservableObject {
             source = try Import360.source(for: urls)
         } catch let refusal as ImportRefusal {
             notice = HomeNotice(title: refusal.title, detail: refusal.detail)
+            Telemetry.shared.record(.failed(stage: .importing, code: "import_refused", resumes: false))
             return
         } catch {
             notice = HomeNotice(title: "Couldn't import", detail: error.localizedDescription)
+            Telemetry.shared.record(.failed(stage: .importing, code: TelemetryCode.of(error), resumes: false))
             return
         }
 
         notice = nil
+        Telemetry.shared.record(Import360.event(for: source))
         let store = library.newStore()
         let run = CaptureStore.Run(
             sceneID: nil,
@@ -455,6 +464,7 @@ final class CaptureModel: ObservableObject {
             }.value
         } catch {
             newRun.fail(FailedRun(title: "Couldn't copy the files", detail: error.localizedDescription, charges: "Nothing was sent or charged.", sceneID: nil, retry: .impossible))
+            Telemetry.shared.record(.failed(stage: .importing, code: "copy_failed", resumes: false))
             return
         }
         newRun.upload()
@@ -640,6 +650,9 @@ final class CaptureRun: ObservableObject, Identifiable {
     /// The capture's folder name.
     let id: String
     let title: String
+    /// The preset and the source, as analytics reports the scene.
+    private let preset: ScenePreset
+    private let source: SceneSource
 
     @Published private(set) var state: RunState
     /// The scene's thumbnail, once the API has one.
@@ -709,6 +722,9 @@ final class CaptureRun: ObservableObject, Identifiable {
     ) {
         self.id = store.directory.lastPathComponent
         self.title = run.title
+        self.preset = run.preset
+        // Only an imported 360° file is kept under its own name.
+        self.source = run.sourceName == nil ? .capture : .import360
         self.client = client
         self.session = session
         self.transfers = transfers
@@ -997,6 +1013,7 @@ final class CaptureRun: ObservableObject, Identifiable {
         // The first status after a launch: the scene was charged.
         if !wasProcessing, isProcessing {
             onLaunched?()
+            Telemetry.shared.record(.sceneLaunched(preset: preset.rawValue, source: source))
         }
         loadThumbnail(after: status)
     }
@@ -1045,6 +1062,7 @@ final class CaptureRun: ObservableObject, Identifiable {
         state = .complete(scene)
         loadThumbnail(for: scene.id)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Telemetry.shared.record(.sceneReady(preset: preset.rawValue, source: source))
         onSlotFreed?()
     }
 
@@ -1052,7 +1070,10 @@ final class CaptureRun: ObservableObject, Identifiable {
         endBackgroundTime()
         uploadWatch?.cancel()
 
-        switch RunOutcome(error, sceneID: sceneID, cancelledBy: canceller) {
+        let outcome = RunOutcome(error, sceneID: sceneID, cancelledBy: canceller)
+        reportStop(error, outcome)
+
+        switch outcome {
         case .paused(let paused):
             state = .paused(paused)
             // The capture stays on disk, and resumes after the next sign-in.
@@ -1070,6 +1091,20 @@ final class CaptureRun: ObservableObject, Identifiable {
             return
         }
         UINotificationFeedbackGenerator().notificationOccurred(.error)
+    }
+
+    /// Tell analytics where the run stopped and why.
+    private func reportStop(_ error: Error, _ outcome: RunOutcome) {
+        guard case .running(let progress) = state else {
+            return
+        }
+        let resumes: Bool
+        if case .paused = outcome {
+            resumes = true
+        } else {
+            resumes = false
+        }
+        Telemetry.shared.record(.failed(stage: FailureStage(progress.step), code: TelemetryCode.of(error), resumes: resumes))
     }
 
     /// End the run for good, e.g. when its recording or copy failed.

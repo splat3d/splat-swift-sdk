@@ -7,7 +7,7 @@ import Splat3D
 // wrap: they are for this app only and aren't in the public API spec.
 //
 //   POST   /v1/app/token    trade the sign-in code (and PKCE verifier) for a key
-//   GET    /v1/app/account  email, plan, credits and what each preset costs
+//   GET    /v1/app/account  user id, email, plan, credits and what each preset costs
 //   DELETE /v1/app/key      revoke this device's key
 //
 // Everything else goes through SplatClient with that key.
@@ -48,6 +48,9 @@ struct AppToken: Equatable, Decodable {
 
 /// What the account holds, for the rules shown before capture.
 struct Account: Equatable, Decodable {
+    /// The account's id (a UUID), which analytics and crash reports name
+    /// the user by. `nil` from an API that doesn't send it yet.
+    let userID: String?
     let email: String?
     let plan: String
     let creditBalance: Int
@@ -56,7 +59,8 @@ struct Account: Equatable, Decodable {
     let running: Int
     let maxRunning: Int
 
-    init(email: String?, plan: String, creditBalance: Int, presets: [PresetCost], running: Int, maxRunning: Int) {
+    init(userID: String? = nil, email: String?, plan: String, creditBalance: Int, presets: [PresetCost], running: Int, maxRunning: Int) {
+        self.userID = userID
         self.email = email
         self.plan = plan
         self.creditBalance = creditBalance
@@ -66,6 +70,7 @@ struct Account: Equatable, Decodable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case userID = "user_id"
         case email, plan, credits, presets, scenes
     }
 
@@ -86,6 +91,7 @@ struct Account: Equatable, Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        userID = try container.decodeIfPresent(String.self, forKey: .userID)
         email = try container.decodeIfPresent(String.self, forKey: .email)
         plan = try container.decode(String.self, forKey: .plan)
 

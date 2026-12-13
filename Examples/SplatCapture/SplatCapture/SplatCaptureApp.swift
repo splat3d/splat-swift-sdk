@@ -1,9 +1,14 @@
+import CaptureTelemetry
 import SwiftUI
 
 @main
 struct SplatCaptureApp: App {
 
     @State private var session = AccountSession()
+
+    init() {
+        TelemetrySetup.start()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -25,6 +30,8 @@ struct AppRoot: View {
 
     let session: AccountSession
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
         Group {
             switch session.state {
@@ -38,5 +45,15 @@ struct AppRoot: View {
             }
         }
         .task { await session.watchStorefront() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            switch phase {
+            case .active:
+                Telemetry.shared.appBecameActive()
+            case .background:
+                Telemetry.shared.appEnteredBackground()
+            default:
+                break
+            }
+        }
     }
 }

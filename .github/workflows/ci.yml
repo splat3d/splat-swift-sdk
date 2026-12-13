@@ -22,6 +22,19 @@ jobs:
       - name: Package tests
         run: swift test
 
+      # Analytics and crash reports are the example app's alone: apps built
+      # on the SDK must get none from us.
+      - name: The SDK reports nothing
+        run: |
+          if grep -r -i -n -E 'posthog|sentry' Package.swift Sources; then
+            echo "::error::Package.swift or Sources name an analytics or crash-report SDK"
+            exit 1
+          fi
+
+      # The example app's event and identity rules, without the vendors.
+      - name: Example app telemetry tests
+        run: swift test --package-path Examples/SplatCapture/Telemetry
+
       # Data-race safety is an error in Swift 6 language mode.
       - name: Library in Swift 6 mode
         run: swift build -Xswiftc -swift-version -Xswiftc 6

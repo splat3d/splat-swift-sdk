@@ -6,4 +6,21 @@
 // The version people see, and the build number. TestFlight refuses a build
 // number it has seen for this version: raise it for every upload.
 MARKETING_VERSION = 1.1.0
-CURRENT_PROJECT_VERSION = 3
+CURRENT_PROJECT_VERSION = 4
+
+// Usage analytics and crash reports (TelemetrySetup.swift). Both keys are
+// public by design: they ship inside the app and only accept data. An empty
+// value turns its half off, as does a staging build for analytics. Building
+// this example under your own name? Empty the three lines below, or point
+// them at your own PostHog project and Sentry DSN.
+//
+// xcconfig reads `//` as a comment, so write the host and the DSN without
+// `https://`; the app adds it.
+//
+// PostHog: the website's project and its relay on splat-3d.com
+// (gaussian-splatting web/wrangler.jsonc, NEXT_PUBLIC_POSTHOG_*).
+POSTHOG_PROJECT_KEY = phc_tYPcTb4LLeeCbeQrNeeujKLTcfzCNj4FzM9whc29JPsd
+POSTHOG_HOST = splat-3d.com/rx
+// Sentry: the DSN from the SplatCapture project's Client Keys, without
+// `https://`, e.g. <key>@o<org>.ingest.us.sentry.io/<project>.
+SENTRY_DSN =

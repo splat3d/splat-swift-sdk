@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>SplatPostHogKey</key>
+	<string>$(POSTHOG_PROJECT_KEY)</string>
+	<key>SplatPostHogHost</key>
+	<string>$(POSTHOG_HOST)</string>
+	<key>SplatSentryDSN</key>
+	<string>$(SENTRY_DSN)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Splat Capture records video of the space you scan and uploads it to Splat3D, which builds your 3D scene from it.</string>
 	<key>NSMotionUsageDescription</key>
