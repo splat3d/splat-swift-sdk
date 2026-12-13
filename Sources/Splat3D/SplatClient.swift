@@ -51,9 +51,10 @@ struct UpdateSceneBody: Encodable {
     let address: String?
     let description: String?
     let isPublic: Bool?
+    let visibility: SceneVisibility?
 
     enum CodingKeys: String, CodingKey {
-        case title, address, description
+        case title, address, description, visibility
         case isPublic = "is_public"
     }
 
@@ -61,7 +62,20 @@ struct UpdateSceneBody: Encodable {
         title = update.title
         address = update.address
         description = update.description
-        isPublic = update.isPublic
+
+        // An update holds one of the two, so the body never carries both,
+        // which the API answers with 422.
+        switch update.access {
+        case .visibility(let value)?:
+            visibility = value
+            isPublic = nil
+        case .isPublic(let value)?:
+            visibility = nil
+            isPublic = value
+        case nil:
+            visibility = nil
+            isPublic = nil
+        }
     }
 }
 

@@ -72,6 +72,9 @@ final class ContractTests: XCTestCase {
         FixtureCase("completeSceneWithDetails", Fixture.completeSceneWithDetails, "getScene", 200, deviations: sceneDetailKeys),
         FixtureCase("completeSceneWithNullDetails", Fixture.completeSceneWithNullDetails, "getScene", 200, deviations: sceneDetailKeys),
         FixtureCase("completeFastScene", Fixture.completeFastScene, "getScene", 200, deviations: sceneDetailKeys),
+        // API 1.15.0's visibility (S3D-631), which the pinned 1.3.0 spec
+        // doesn't declare. Only the details once the spec is refreshed.
+        FixtureCase("linkScene", Fixture.linkScene, "getScene", 200, deviations: sceneDetailKeys.union(["undeclared data.visibility"])),
         // The spec requires the metrics; list items before API 1.3.0 lacked them.
         FixtureCase("completeSceneWithoutMetrics", Fixture.completeSceneWithoutMetrics, "getScene", 200, deviations: [
             "missing data.ssim",
@@ -339,7 +342,10 @@ extension SplatClientTests {
     /// Every body the SDK sends, with every optional field set, checked
     /// against its operation's request schema. Since API 1.3.0 the create,
     /// PATCH, /process and /retrain bodies answer a key they don't declare
-    /// with 400 `invalid_input`, e.g. `{"presets": "ultra"}`.
+    /// with 400 `invalid_input`, e.g. `{"presets": "ultra"}`. The PATCH body
+    /// sets the deprecated isPublic, which the pinned spec declares, so the
+    /// test is deprecated too, and the call doesn't warn.
+    @available(*, deprecated)
     func testRequestBodiesMatchSpecSchemas() async throws {
         let spec = try PinnedSpec.load()
         let processPath = "\(Fixture.scenePath)/process"
@@ -374,5 +380,22 @@ extension SplatClientTests {
             XCTAssertFalse(body.isEmpty, operation)
             XCTAssertEqual(spec.differences(body, from: schema), [], operation)
         }
+    }
+
+    /// The PATCH body with `visibility` in place of `is_public`, which an
+    /// update can't send together. API 1.15.0 declares it (S3D-631); the
+    /// pinned 1.3.0 spec doesn't, so it is the one difference until the
+    /// spec is refreshed.
+    func testTheVisibilityBodyMatchesTheSpec() async throws {
+        let spec = try PinnedSpec.load()
+        MockURLProtocol.stub(Fixture.scenePath, .json(200, Fixture.linkScene))
+
+        let update = SceneUpdate(title: "Kitchen", address: "123 Main St", description: "North window", visibility: .link)
+        _ = try await makeClient().updateScene(id: Fixture.sceneID, update)
+
+        let body = try jsonBody(MockURLProtocol.requests(to: Fixture.scenePath).first)
+        let schema = try XCTUnwrap(spec.requestSchema("updateScene"))
+        XCTAssertEqual(Set(body.keys), ["title", "address", "description", "visibility"])
+        XCTAssertEqual(spec.differences(body, from: schema), ["undeclared visibility"])
     }
 }

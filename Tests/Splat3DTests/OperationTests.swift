@@ -110,6 +110,8 @@ extension SplatClientTests {
 
     // MARK: - updateScene
 
+    /// Covers the deprecated isPublic; deprecated itself so the call doesn't warn.
+    @available(*, deprecated)
     func testUpdateSceneSendsOnlySetFields() async throws {
         MockURLProtocol.stub(Fixture.scenePath, .json(200, Fixture.updatedScene))
 
@@ -133,6 +135,66 @@ extension SplatClientTests {
         XCTAssertEqual(body["title"] as? String, "Kitchen")
         XCTAssertEqual(body["is_public"] as? Bool, true)
         XCTAssertEqual(Set(body.keys), ["title", "is_public"])
+    }
+
+    func testUpdateSceneSendsEachVisibilityAlone() async throws {
+        MockURLProtocol.stub(Fixture.scenePath, .json(200, Fixture.linkScene))
+        let client = makeClient()
+
+        var answers: [SceneVisibility] = []
+        for visibility in SceneVisibility.allCases {
+            let scene = try await client.updateScene(id: Fixture.sceneID, SceneUpdate(visibility: visibility))
+            answers.append(scene.visibility)
+        }
+
+        // Every value goes as `visibility` alone: is_public can't say `link`.
+        let bodies = try MockURLProtocol.requests(to: Fixture.scenePath).map { try jsonBody($0) }
+        XCTAssertEqual(bodies.map { $0["visibility"] as? String }, ["private", "link", "public"])
+        XCTAssertEqual(bodies.map { Set($0.keys) }, [["visibility"], ["visibility"], ["visibility"]])
+        // PATCH answers the scene as GET does, visibility included.
+        XCTAssertEqual(answers, [.link, .link, .link])
+    }
+
+    /// Covers the deprecated isPublic; deprecated itself so the calls don't warn.
+    @available(*, deprecated)
+    func testAnUpdateSendsVisibilityOrIsPublicNeverBoth() async throws {
+        // The API answers a body with both 422 invalid_input (updateScene in
+        // api/src/lib/scenes.ts), so an update holds one: the last one set.
+        var visibilityLast = SceneUpdate(isPublic: true)
+        visibilityLast.visibility = .link
+        var isPublicLast = SceneUpdate(title: "Kitchen", visibility: .link)
+        isPublicLast.isPublic = false
+
+        XCTAssertEqual(visibilityLast.visibility, .link)
+        XCTAssertNil(visibilityLast.isPublic)
+        XCTAssertNil(isPublicLast.visibility)
+        XCTAssertEqual(isPublicLast.isPublic, false)
+
+        MockURLProtocol.stub(Fixture.scenePath, .json(200, Fixture.linkScene))
+        let client = makeClient()
+        _ = try await client.updateScene(id: Fixture.sceneID, visibilityLast)
+        _ = try await client.updateScene(id: Fixture.sceneID, isPublicLast)
+
+        let bodies = try MockURLProtocol.requests(to: Fixture.scenePath).map { try jsonBody($0) }
+        XCTAssertEqual(bodies.count, 2)
+        XCTAssertEqual(bodies.first.map { Set($0.keys) }, ["visibility"])
+        XCTAssertEqual(bodies.first?["visibility"] as? String, "link")
+        XCTAssertEqual(bodies.last.map { Set($0.keys) }, ["title", "is_public"])
+        XCTAssertEqual(bodies.last?["is_public"] as? Bool, false)
+    }
+
+    /// Covers the deprecated isPublic; deprecated itself so the calls don't warn.
+    @available(*, deprecated)
+    func testClearingOneAccessFieldKeepsTheOther() {
+        var keepsIsPublic = SceneUpdate(isPublic: true)
+        keepsIsPublic.visibility = nil
+        var keepsVisibility = SceneUpdate(visibility: .public)
+        keepsVisibility.isPublic = nil
+
+        XCTAssertEqual(keepsIsPublic.isPublic, true)
+        XCTAssertEqual(keepsVisibility.visibility, .public)
+        XCTAssertEqual(SceneUpdate(visibility: .link), SceneUpdate(visibility: .link))
+        XCTAssertNotEqual(SceneUpdate(visibility: .public), SceneUpdate(isPublic: true))
     }
 
     func testUpdateSceneWithNoFieldsIsRejected() async throws {
