@@ -1,20 +1,18 @@
 import SwiftUI
 import UIKit
-import CoreText
 
 // MARK: - Theme: Splat3D's look on iOS
 //
-// Liquid Glass on iOS 26, bordered buttons and materials before it. Glass is
-// for the layer that floats over content: the action bar pinned at the foot
-// of a screen, the toolbars, and the overlays on the camera. Content is an
-// inset grouped list, as in Settings, so its margins and corners are the
-// system's. One accent, Rinse blue, fills the primary action and marks
-// progress and status; other labels on glass stay monochrome. Hanken
-// Grotesk sets the headlines, Martian Mono the data (scene IDs, numbers,
-// sizes), and the system font everything else.
+// Stock iOS: Liquid Glass on iOS 26, bordered buttons and materials before
+// it. Glass is for the layer that floats over content: the action bar
+// pinned at the foot of a screen, the toolbars, and the overlays on the
+// camera and the viewer. Content is grouped cards, as in Settings, so its
+// margins and corners are the system's. The brand is one accent, Rinse
+// blue, which fills the primary action and marks progress and status, and
+// the mark; the type is the system's (SF Pro, SF Mono for scene IDs).
 //
 //   Palette ─────> the brand's colors, with Increase Contrast variants
-//   TypeStyle ───> .typeStyle(.display): the bundled fonts, Dynamic Type
+//   TypeStyle ───> .typeStyle(.data): system fonts for values, Dynamic Type
 //   FactRow, NoticeCard ──> a list's rows and sections
 //   StatusDot, StatusLabel ──> a colored dot and its text
 //   .actionStyle(_:) ──> capsule buttons: primary, secondary, destructive
@@ -85,6 +83,9 @@ enum Palette {
 
     /// The screen's ground, as in Settings.
     static let ground = Color(uiColor: .systemGroupedBackground)
+    /// The ground of a screen with no cards, such as Welcome: white, or
+    /// black in dark mode.
+    static let plainGround = Color(uiColor: .systemBackground)
     /// A card on the ground.
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     /// Where a picture will go.
@@ -93,6 +94,8 @@ enum Palette {
     static let done = Color(uiColor: .systemGreen)
     /// Not started.
     static let waiting = Color(uiColor: .tertiaryLabel)
+    /// Working, but not well: ARKit's limited tracking.
+    static let caution = Color(uiColor: .systemYellow)
 }
 
 // MARK: - Geometry
@@ -103,92 +106,56 @@ enum Theme {
     /// Space between the screen's edge and an overlay: the system's margin
     /// on a phone, as the lists have.
     static let margin: CGFloat = 16
+    /// A card's corners, as an inset grouped list draws them on iOS 26.
+    static let cardCorner: CGFloat = 26
 }
 
 // MARK: - Type
 
-/// A text style in a bundled font: face, size and weight at the default
-/// Dynamic Type size, and the system style it scales like. Everything else
-/// uses the system's text styles.
+/// A text style at the default Dynamic Type size, and the system style it
+/// scales like. All of them are the system font: SF Pro with numbers in
+/// fixed widths, or SF Mono for scene IDs. Everything else uses the
+/// system's text styles.
 struct TypeStyle {
 
     enum Face {
-        case sans
-        case mono
+        /// SF Pro, its digits all one width, so counts don't jump.
+        case text
+        /// SF Mono, for IDs.
+        case code
     }
 
     let face: Face
     let size: CGFloat
-    /// The `wght` axis value, 100–900.
-    let weight: CGFloat
+    let weight: UIFont.Weight
     let scalesLike: UIFont.TextStyle
-    /// Letter spacing, in ems.
-    var tracking: CGFloat = 0
 
-    /// Screen headlines: Hanken at 650, tight.
-    static let display = TypeStyle(face: .sans, size: 28, weight: 650, scalesLike: .title1, tracking: -0.025)
+    /// Headlines on a screen that isn't a list: SF Pro bold.
+    static let display = TypeStyle(face: .text, size: 28, weight: .bold, scalesLike: .title1)
     /// A message's headline, as in the viewer.
-    static let title = TypeStyle(face: .sans, size: 20, weight: 600, scalesLike: .title3, tracking: -0.02)
-    /// Mono values: scene IDs, counts, sizes.
-    static let data = TypeStyle(face: .mono, size: 14, weight: 400, scalesLike: .subheadline)
-    /// Smaller mono values, beside footnote text.
-    static let smallData = TypeStyle(face: .mono, size: 12, weight: 400, scalesLike: .caption1)
+    static let title = TypeStyle(face: .text, size: 20, weight: .semibold, scalesLike: .title3)
+    /// Values: counts, sizes, percentages.
+    static let data = TypeStyle(face: .text, size: 15, weight: .regular, scalesLike: .subheadline)
+    /// Scene IDs and small values, beside footnote text.
+    static let smallData = TypeStyle(face: .code, size: 12, weight: .regular, scalesLike: .caption1)
 
     /// `string` in this style as Text, to run inside other text: a scene ID
     /// in mono, then words in the system font.
     func text(_ string: String, at dynamicTypeSize: DynamicTypeSize) -> Text {
-        let font = uiFont(at: dynamicTypeSize)
-        return Text(string)
-            .font(Font(font))
-            .tracking(tracking * font.pointSize)
+        Text(string)
+            .font(Font(uiFont(at: dynamicTypeSize)))
     }
 
     /// The font, scaled for a Dynamic Type size.
     fileprivate func uiFont(at dynamicTypeSize: DynamicTypeSize) -> UIFont {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
         let scaled = UIFontMetrics(forTextStyle: scalesLike).scaledValue(for: size, compatibleWith: traits)
-        return Typeface.font(face, size: scaled, weight: weight)
-    }
-}
-
-/// The bundled variable fonts, both under the SIL Open Font License (see
-/// Fonts/OFL-HankenGrotesk.txt and Fonts/OFL-MartianMono.txt). If one isn't
-/// registered, the system font with the same role stands in.
-enum Typeface {
-
-    /// PostScript names of the fonts' default instances.
-    private static let sansName = "HankenGrotesk-Regular"
-    private static let monoName = "MartianMono-SemiExpandedRegular"
-
-    /// Martian Mono runs at 87.5% width, as on splat-3d.com.
-    private static let monoWidth: CGFloat = 87.5
-
-    /// OpenType axis tags as four-character codes.
-    private static let weightAxis = NSNumber(value: 0x7767_6874) // 'wght'
-    private static let widthAxis = NSNumber(value: 0x7764_7468) // 'wdth'
-
-    private static let variationKey = UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String)
-
-    static func font(_ face: TypeStyle.Face, size: CGFloat, weight: CGFloat) -> UIFont {
-        let name = face == .sans ? sansName : monoName
-        guard UIFont(name: name, size: size) != nil else {
-            return fallback(face, size: size, weight: weight)
+        switch face {
+        case .text:
+            return .monospacedDigitSystemFont(ofSize: scaled, weight: weight)
+        case .code:
+            return .monospacedSystemFont(ofSize: scaled, weight: weight)
         }
-
-        var axes: [NSNumber: CGFloat] = [weightAxis: weight]
-        if face == .mono {
-            axes[widthAxis] = monoWidth
-        }
-        let descriptor = UIFontDescriptor(fontAttributes: [.name: name, variationKey: axes])
-        return UIFont(descriptor: descriptor, size: size)
-    }
-
-    /// SF Pro and SF Mono at the nearest system weight.
-    private static func fallback(_ face: TypeStyle.Face, size: CGFloat, weight: CGFloat) -> UIFont {
-        let systemWeight: UIFont.Weight = weight >= 600 ? .semibold : weight >= 500 ? .medium : .regular
-        return face == .sans
-            ? .systemFont(ofSize: size, weight: systemWeight)
-            : .monospacedSystemFont(ofSize: size, weight: systemWeight)
     }
 }
 
@@ -199,10 +166,8 @@ private struct TypeStyleModifier: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func body(content: Content) -> some View {
-        let font = style.uiFont(at: dynamicTypeSize)
-        return content
-            .font(Font(font))
-            .tracking(style.tracking * font.pointSize)
+        content
+            .font(Font(style.uiFont(at: dynamicTypeSize)))
     }
 }
 

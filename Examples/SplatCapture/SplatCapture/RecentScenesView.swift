@@ -7,24 +7,16 @@ import Splat3D
 // SplatClient.listScenePage lists the account's scenes, newest first, each
 // with its status. A complete scene opens in SplatKit's viewer; any scene can
 // be deleted with SplatClient.deleteScene. Each row's thumbnail comes from
-// SplatClient.getSceneThumbnail, which sends the API key.
+// SplatClient.getSceneThumbnail, which sends the API key. Home shows the
+// latest complete ones from the same list (SceneGrid), and See all opens
+// the whole list.
 
 /// The account's latest scenes: view, open on the web, delete.
 struct RecentScenesView: View {
 
-    @StateObject private var model: RecentScenesModel
+    @ObservedObject var model: RecentScenesModel
     @State private var pendingDelete: SplatScene?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    init(credentials: AccountSession.APICredentials?, onKeyRejected: @escaping @MainActor () -> Void) {
-        _model = StateObject(wrappedValue: RecentScenesModel(credentials: credentials, onKeyRejected: onKeyRejected))
-    }
-
-    #if DEBUG
-    init(previewing model: RecentScenesModel) {
-        _model = StateObject(wrappedValue: model)
-    }
-    #endif
 
     var body: some View {
         content
@@ -66,6 +58,7 @@ struct RecentScenesView: View {
                         Task { await model.load() }
                     }
                     .actionStyle(.secondary, width: .fitted)
+                    .accessibilityIdentifier("scenes.retry")
                 }
             }
 
@@ -120,6 +113,7 @@ struct RecentScenesView: View {
                 SceneRow(scene: scene, thumbnails: model.thumbnails)
             }
         }
+        .accessibilityIdentifier("scenes.scene.\(scene.id)")
         .swipeActions {
             Button("Delete", role: .destructive) {
                 pendingDelete = scene
@@ -199,6 +193,118 @@ private struct SceneRow: View {
         let id = TypeStyle.smallData.text(String(scene.id.prefix(Self.idPrefix)), at: dynamicTypeSize)
         let rest = Text(" · " + words.joined(separator: " · ")).font(.caption)
         return Text("\(id)\(rest)")
+    }
+}
+
+// MARK: - Home's scenes
+
+/// Home's latest complete scenes, the ones that open in 3D, two to a row;
+/// one at accessibility sizes. Scenes still processing are in In progress,
+/// or in See all.
+struct SceneGrid: View {
+    @ObservedObject var model: RecentScenesModel
+    let limit: Int
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private static let spacing: CGFloat = 12
+
+    var body: some View {
+        switch model.state {
+        case .loading:
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
+
+        case .failed:
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Couldn't load your scenes.")
+                        .foregroundStyle(.secondary)
+                    Button("Try again") {
+                        Task { await model.load() }
+                    }
+                    .actionStyle(.secondary, width: .fitted)
+                    .accessibilityIdentifier("home.scenes.retry")
+                }
+                .padding(16)
+            }
+
+        case .loaded(let scenes):
+            let viewable = Array(scenes.filter(\.isComplete).prefix(limit))
+            if viewable.isEmpty {
+                Card {
+                    Text("Your scenes show up here.")
+                        .foregroundStyle(.secondary)
+                        .padding(16)
+                }
+                .accessibilityIdentifier("home.scenes.empty")
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                    ForEach(viewable) { scene in
+                        NavigationLink(value: Route.viewer(scene)) {
+                            SceneTile(scene: scene, thumbnails: model.thumbnails)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home.scene.\(scene.id)")
+                    }
+                }
+            }
+        }
+    }
+
+    private var columns: [GridItem] {
+        let count = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: Self.spacing, alignment: .top), count: count)
+    }
+}
+
+/// A scene on Home: its picture, title and who can open it.
+private struct SceneTile: View {
+    let scene: SplatScene
+    let thumbnails: ThumbnailStore
+
+    private static let pictureAspect: CGFloat = 1.1
+    private static let corner: CGFloat = 20
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear
+                .aspectRatio(Self.pictureAspect, contentMode: .fit)
+                .overlay {
+                    SceneThumbnail(scene: scene, store: thumbnails)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(scene.displayTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                Text(scene.visibility.title)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the scene in 3D")
+    }
+}
+
+extension SceneVisibility {
+    /// The web's words: "Private", "Link", "Public". A value this app
+    /// doesn't know shows as the API sends it.
+    var title: String {
+        switch self {
+        case .private:
+            return "Private"
+        case .link:
+            return "Link"
+        case .public:
+            return "Public"
+        default:
+            return rawValue.capitalized
+        }
     }
 }
 
@@ -336,6 +442,15 @@ final class RecentScenesModel: ObservableObject {
         }
     }
 
+    /// Put a scene changed elsewhere, such as its visibility in the viewer,
+    /// in place of its row.
+    func replace(_ scene: SplatScene) {
+        guard case .loaded(let scenes) = state else {
+            return
+        }
+        state = .loaded(scenes.map { $0.id == scene.id ? scene : $0 })
+    }
+
     /// Delete a scene and drop its row. A scene still processing is
     /// cancelled first, by the API.
     func delete(_ scene: SplatScene) async {
@@ -358,11 +473,15 @@ final class RecentScenesModel: ObservableObject {
     }
 
     #if DEBUG
-    /// A list in a fixed state, with no client, for PreviewHarness.
-    init(previewing state: State) {
+    /// A list in a fixed state, with no client, for PreviewHarness. Its
+    /// thumbnails are the pictures given, by scene ID.
+    init(previewing state: State, pictures: [String: UIImage] = [:]) {
         client = nil
         onKeyRejected = {}
         thumbnails = ThumbnailStore(client: nil)
+        for (id, picture) in pictures {
+            thumbnails.keep(picture, for: id)
+        }
         self.state = state
         isPreview = true
     }
@@ -390,6 +509,13 @@ private final class ThumbnailStore: @unchecked Sendable {
     func cached(_ sceneID: String) -> UIImage? {
         images.object(forKey: sceneID as NSString)
     }
+
+    #if DEBUG
+    /// A picture for a preview's scene, which has no API to load from.
+    func keep(_ image: UIImage, for sceneID: String) {
+        images.setObject(image, forKey: sceneID as NSString)
+    }
+    #endif
 
     /// The scene's thumbnail, from memory or from the API. `nil` when the
     /// scene has none, the request fails or the calling task is cancelled.

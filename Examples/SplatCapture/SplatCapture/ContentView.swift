@@ -183,76 +183,114 @@ struct ContentView: View {
     let session: AccountSession
 
     @StateObject private var model: CaptureModel
+    @StateObject private var scenes: RecentScenesModel
     @StateObject private var connectivity = Connectivity()
 
     init(credentials: AccountSession.APICredentials, session: AccountSession) {
         self.credentials = credentials
         self.session = session
+        let keyRejected: @MainActor () -> Void = { [weak session] in session?.keyRejected(credentials) }
+        // One list for Home's scenes and Scenes, so both show the same.
+        let scenes = RecentScenesModel(credentials: credentials, onKeyRejected: keyRejected)
+        _scenes = StateObject(wrappedValue: scenes)
         _model = StateObject(wrappedValue: CaptureModel(
             credentials: credentials,
-            onKeyRejected: { [weak session] in session?.keyRejected(credentials) },
-            onAccountChanged: { [weak session] in
-                guard let session else {
-                    return
+            onKeyRejected: keyRejected,
+            // A launch was charged, or a scene stopped processing: the
+            // credits and the scenes have changed.
+            onAccountChanged: { [weak session, weak scenes] in
+                Task {
+                    await session?.refresh()
+                    await scenes?.load()
                 }
-                Task { await session.refresh() }
             }
         ))
     }
 
     var body: some View {
-        CaptureRoot(model: model, connectivity: connectivity, session: session, credentials: credentials)
+        CaptureRoot(model: model, scenes: scenes, connectivity: connectivity, session: session, credentials: credentials)
     }
 }
 
-/// The app's screens for one capture model: scanning full screen, and the
-/// start screen on a navigation stack with each capture, Scenes and the
-/// viewer.
+/// The app's screens for one capture model: scanning full screen, and Home
+/// on a navigation stack with each capture, Scenes and the viewer.
 struct CaptureRoot: View {
 
     @ObservedObject var model: CaptureModel
+    @ObservedObject var scenes: RecentScenesModel
     @ObservedObject var connectivity: Connectivity
     let session: AccountSession
     /// `nil` in previews, which reach no API.
     let credentials: AccountSession.APICredentials?
 
     @State private var showsAccount = false
+    @State private var path = NavigationPath()
 
     // Fast by default: the quickest and cheapest preset, for trying things out.
     @AppStorage("scenePreset") private var preset = ScenePreset.fast
     @Environment(\.scenePhase) private var scenePhase
+
+    private var gate: CaptureGate {
+        CaptureGate(model: model, rules: CaptureRules(account: session.account, usage: session.usage, preset: preset))
+    }
 
     var body: some View {
         Group {
             if model.scanState == .scanning {
                 ScanningView(model: model, preset: preset)
             } else {
-                NavigationStack {
-                    // Each screen sets its own title: large on the start
-                    // screen, inline on the rest.
-                    HomeView(model: model, session: session, preset: $preset)
+                NavigationStack(path: $path) {
+                    HomeView(model: model, scenes: scenes, session: session, preset: $preset, gate: gate, onStart: startCapture)
                         .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
+                            // "⚡ 80 credits" and the account, apart.
+                            ToolbarItem(placement: .topBarTrailing) {
                                 Button {
                                     showsAccount = true
                                 } label: {
-                                    Label("Account", systemImage: ToolbarSymbol.named("person"))
+                                    // Not a Label: the bar would show its
+                                    // icon alone.
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "bolt")
+                                            .foregroundStyle(Palette.accent)
+                                        Text(creditsText)
+                                            .fontWeight(.semibold)
+                                            .monospacedDigit()
+                                    }
                                 }
+                                .accessibilityLabel(creditsLabel)
+                                .accessibilityIdentifier("home.credits")
+                            }
+                            if #available(iOS 26.0, *) {
+                                ToolbarSpacer(.fixed, placement: .topBarTrailing)
                             }
                             ToolbarItem(placement: .topBarTrailing) {
-                                NavigationLink(value: Route.recentScenes) {
-                                    Label("Scenes", systemImage: "square.stack.3d.up")
+                                Button {
+                                    showsAccount = true
+                                } label: {
+                                    Label("Account", systemImage: "person.crop.circle")
                                 }
+                                .accessibilityIdentifier("home.account")
                             }
                         }
                         .navigationDestination(for: Route.self) { route in
                             switch route {
                             case .recentScenes:
-                                RecentScenesView(credentials: credentials, onKeyRejected: keyRejected)
+                                RecentScenesView(model: scenes)
                             case .viewer(let scene):
-                                SceneViewerScreen(scene: scene, credentials: credentials, onKeyRejected: keyRejected)
+                                SceneViewerScreen(
+                                    scene: scene,
+                                    credentials: credentials,
+                                    onKeyRejected: keyRejected,
+                                    onSceneChanged: { scenes.replace($0) }
+                                )
                             case .run(let run):
-                                RunScreen(model: model, run: run, connectivity: connectivity, showsPurchaseLinks: session.showsPurchaseLinks)
+                                RunScreen(
+                                    model: model,
+                                    run: run,
+                                    connectivity: connectivity,
+                                    showsPurchaseLinks: session.showsPurchaseLinks,
+                                    onScanAgain: scanAgain
+                                )
                             }
                         }
                         .sheet(isPresented: $showsAccount) {
@@ -279,6 +317,31 @@ struct CaptureRoot: View {
         }
     }
 
+    /// "120 credits", or "Credits" until the account has loaded.
+    private var creditsText: String {
+        guard let account = session.account else {
+            return "Credits"
+        }
+        return "\(account.creditBalance.formatted()) credits"
+    }
+
+    private var creditsLabel: String {
+        session.account == nil ? "Account" : "\(creditsText). Account"
+    }
+
+    private func startCapture() {
+        Task { await model.startScan() }
+    }
+
+    /// Scan something else, from a capture's screen: back to Home, and
+    /// straight into the camera when nothing stops a capture there.
+    private func scanAgain() {
+        path = NavigationPath()
+        if gate.canCapture {
+            startCapture()
+        }
+    }
+
     private func keyRejected() {
         guard let credentials else {
             return
@@ -287,99 +350,102 @@ struct CaptureRoot: View {
     }
 }
 
+// MARK: - What stops a capture
+
+/// Whether Start capture is on, and if not, why: the device, the camera,
+/// then the account. A note under the buttons says it.
+struct CaptureGate {
+
+    /// Why Start capture is off, worst first, or a warning with it on.
+    enum Note: Equatable {
+        case noLiDAR
+        case cameraOff
+        case credits(ScenePreset)
+        case monthlyLimit(Int)
+        /// Start stays on: the scan's launch waits for a free slot.
+        case processing(String)
+    }
+
+    let canCapture: Bool
+    /// Importing needs no LiDAR or camera, only the account.
+    let canImport: Bool
+    let note: Note?
+
+    @MainActor
+    init(model: CaptureModel, rules: CaptureRules) {
+        let cameraOff = model.cameraAccess == .denied || model.cameraAccess == .restricted
+        canImport = !rules.blocksStart
+        // Off while the last scan's video is being finished.
+        canCapture = model.hasLiDAR && !cameraOff && canImport && model.scanState == .idle
+
+        if !model.hasLiDAR {
+            note = .noLiDAR
+        } else if cameraOff {
+            note = .cameraOff
+        } else if case .credits(let preset, _, _) = rules.block {
+            note = .credits(preset)
+        } else if case .monthlyLimit(let limit) = rules.block {
+            note = .monthlyLimit(limit)
+        } else if let warning = rules.warning {
+            note = .processing(warning)
+        } else {
+            note = nil
+        }
+    }
+}
+
+/// Copy shared by Home and Welcome.
+enum HomeCopy {
+    static let noLiDAR = "Capturing needs an iPhone with LiDAR. You can still import 360° files and view your scenes."
+}
+
 // MARK: - Home
 
-/// The start screen: the captures on this phone, preset, readiness checks,
-/// and Start capture, which a capture uploading or processing doesn't stop.
-/// Anything that stops a capture says why and what to do, and Scenes stays
-/// open.
+/// The start screen: captures in progress, the latest scenes, Import 360°,
+/// and at the foot the preset and Start capture, which a capture uploading
+/// or processing doesn't stop. Anything that stops a capture says why under
+/// the buttons, and the scenes stay open.
 struct HomeView: View {
 
     @ObservedObject var model: CaptureModel
+    @ObservedObject var scenes: RecentScenesModel
     let session: AccountSession
     @Binding var preset: ScenePreset
+    let gate: CaptureGate
+    let onStart: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isImporting = false
 
-    private var rules: CaptureRules {
-        CaptureRules(account: session.account, usage: session.usage, preset: preset)
-    }
+    /// The scenes Home shows; See all has the rest.
+    private static let sceneCount = 4
+    private static let sectionSpacing: CGFloat = 28
 
     var body: some View {
-        // Titled by what it does: the app's name is on the Home Screen.
-        Screen(
-            title: "Capture",
-            titleDisplay: .large,
-            lead: "Walk slowly around what you want to keep, for at least \(CaptureLength.minimumText). Splat Capture records video and ARKit camera poses, and Splat3D turns them into a Gaussian splat scene."
-        ) {
-            if let notice = model.notice {
-                NoticeCard(tone: notice.isError ? .alarm : .done, title: notice.title, detail: notice.detail) {
-                    Button("Dismiss") {
-                        model.notice = nil
-                    }
-                    .actionStyle(.secondary, width: .fitted)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Self.sectionSpacing) {
+                if let notice = model.notice {
+                    noticeCard(notice)
                 }
-            }
-
-            blocker
-            rulesNotices
-
-            if !model.runs.isEmpty {
-                Section {
-                    ForEach(model.runs) { run in
-                        NavigationLink(value: Route.run(run)) {
-                            RunRow(run: run)
-                        }
-                    }
-                } header: {
-                    Text("Captures")
-                } footer: {
-                    Text("Each keeps going while you scan the next.")
+                if !model.runs.isEmpty {
+                    inProgress
                 }
+                scenesSection
+                importCard
             }
-
-            Section {
-                presetRows
-            } header: {
-                Text("Preset")
-            } footer: {
-                Text(preset == .fast ? "The quickest and cheapest: good for trying things out." : "Higher presets take longer and cost more credits.")
-            }
-
-            Section("Requirements") {
-                FactRow(label: "LiDAR") {
-                    StatusLabel(state: model.hasLiDAR ? .done : .failed, text: model.hasLiDAR ? "Ready" : "Not on this device")
-                }
-                FactRow(label: "Camera") {
-                    StatusLabel(state: cameraDot, text: cameraText)
-                }
-                FactRow(label: "Credits") {
-                    Text(creditsText)
-                }
-            }
-
-            Section {
-                Text("An Insta360 video (.insv), or \(Import360.minimumPhotos) or more Insta360 photos (.insp), with the preset above. No LiDAR or camera needed.")
-            } header: {
-                Text("360° camera")
-            } footer: {
-                Text("Plug the camera's microSD card into the phone with a USB-C card reader and pick the files from it in Files, or AirDrop them from a computer.")
-            }
-        } actions: {
-            // Scenes is in the toolbar.
-            Button("Start capture") {
-                Task { await model.startScan() }
-            }
-            .actionStyle(.primary)
-            .disabled(!canCapture)
-
-            Button("Import 360° files") {
-                isImporting = true
-            }
-            .actionStyle(.secondary)
-            .disabled(rules.blocksStart)
+            .padding(.horizontal, Theme.margin)
+            .padding(.top, 8)
+            .padding(.bottom, Self.sectionSpacing)
         }
+        .background(Palette.ground)
+        .navigationTitle("Capture")
+        .navigationBarTitleDisplayMode(.large)
+        .task { await scenes.load() }
+        .refreshable {
+            await scenes.load()
+            await session.refresh()
+        }
+        .actionBar { dock }
         .fileImporter(
             isPresented: $isImporting,
             allowedContentTypes: Import360.pickableTypes,
@@ -387,6 +453,203 @@ struct HomeView: View {
         ) { result in
             picked(result)
         }
+    }
+
+    // MARK: Sections
+
+    private func noticeCard(_ notice: HomeNotice) -> some View {
+        Card {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: notice.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(notice.isError ? Palette.alarm : Palette.done)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(notice.title)
+                        .font(.headline)
+                    Text(notice.detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Dismiss") {
+                        model.notice = nil
+                    }
+                    .actionStyle(.secondary, width: .fitted)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("home.notice.dismiss")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var inProgress: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(text: "In progress")
+            Card {
+                ForEach(Array(model.runs.enumerated()), id: \.element.id) { index, run in
+                    if index > 0 {
+                        Divider()
+                            .padding(.leading, RunRow.textInset)
+                    }
+                    NavigationLink(value: Route.run(run)) {
+                        RunRow(run: run)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("home.run.\(index)")
+                }
+            }
+        }
+    }
+
+    private var scenesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionTitle(text: "Scenes")
+                Spacer()
+                NavigationLink("See all", value: Route.recentScenes)
+                    .accessibilityIdentifier("home.seeAll")
+            }
+            SceneGrid(model: scenes, limit: Self.sceneCount)
+        }
+    }
+
+    private var importCard: some View {
+        Button {
+            isImporting = true
+        } label: {
+            Card {
+                HStack(spacing: 14) {
+                    Image(systemName: "pano")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Import 360° files")
+                            .font(.headline)
+                        Text("Insta360 video, or \(Import360.minimumPhotos)+ photos")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(16)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!gate.canImport)
+        .opacity(gate.canImport ? 1 : 0.5)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Pick an Insta360 video or photos in Files")
+        .accessibilityIdentifier("home.import360")
+    }
+
+    // MARK: Dock
+
+    /// The preset and Start capture side by side; stacked when the text is
+    /// too large. Then why Start is off, if it is.
+    @ViewBuilder
+    private var dock: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            presetMenu
+            Button(action: onStart) {
+                Label("Start capture", systemImage: "camera")
+            }
+            .actionStyle(.primary)
+            .disabled(!gate.canCapture)
+            .accessibilityIdentifier("home.startCapture")
+        }
+        if let note = gate.note {
+            dockNote(note)
+        }
+    }
+
+    /// "Standard 20 ⌄": the preset and its cost, a menu of the four.
+    private var presetMenu: some View {
+        Menu {
+            Picker("Preset", selection: $preset) {
+                ForEach(ScenePreset.allCases, id: \.self) { option in
+                    Text(menuTitle(option))
+                        .tag(option)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(preset.title)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                if let cost = cost(of: preset) {
+                    Text(cost.formatted())
+                        .foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: 50)
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil)
+            .background(Palette.placeholder, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel("Preset")
+        .accessibilityValue(menuTitle(preset))
+        .accessibilityIdentifier("home.preset")
+    }
+
+    @ViewBuilder
+    private func dockNote(_ note: CaptureGate.Note) -> some View {
+        switch note {
+        case .noLiDAR:
+            ActionNote(HomeCopy.noLiDAR)
+        case .cameraOff:
+            ActionNote("Camera access is off. Turn on Camera for Splat3D Capture in Settings.")
+            Button("Open Settings") {
+                guard let settings = URL(string: UIApplication.openSettingsURLString) else {
+                    return
+                }
+                UIApplication.shared.open(settings)
+            }
+            .font(.footnote.weight(.semibold))
+            .accessibilityIdentifier("home.openSettings")
+        case .credits(let preset):
+            ActionNote("Not enough credits for \(preset.title).")
+            if session.showsPurchaseLinks {
+                Link("Add credits", destination: AppEnvironment.billingURL)
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("home.addCredits")
+            }
+        case .monthlyLimit(let limit):
+            ActionNote("Monthly limit reached. You've used all \(limit) scenes this month.")
+        case .processing(let warning):
+            ActionNote(warning)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func cost(of option: ScenePreset) -> Int? {
+        session.account?.presets.first { $0.preset == option }?.credits
+    }
+
+    /// "Standard · 20 credits", once the account has loaded.
+    private func menuTitle(_ option: ScenePreset) -> String {
+        guard let cost = cost(of: option) else {
+            return option.title
+        }
+        return "\(option.title) · \(cost) credits"
     }
 
     /// Hand picked files to the model, which says what it can't upload.
@@ -398,140 +661,45 @@ struct HomeView: View {
             model.notice = HomeNotice(title: "Couldn't open the files", detail: error.localizedDescription)
         }
     }
+}
 
-    /// The preset control and what the preset means. At accessibility sizes
-    /// the segments truncate, so each preset is a row, the chosen one
-    /// checked, as in Settings.
-    @ViewBuilder
-    private var presetRows: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            presetPicker
-                .pickerStyle(.inline)
-                .labelsHidden()
-            presetSummary
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                presetPicker
-                    .pickerStyle(.segmented)
-                presetSummary
-            }
-            .padding(.vertical, 4)
+/// A section's title on Home: "In progress", "Scenes".
+struct SectionTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.title2.bold())
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A grouped card, as in Settings: the card color, the system's corners.
+struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
         }
-    }
-
-    private var presetPicker: some View {
-        Picker("Preset", selection: $preset) {
-            ForEach(ScenePreset.allCases, id: \.self) { option in
-                Text(label(of: option))
-                    .tag(option)
-            }
-        }
-    }
-
-    /// Rows have room for the cost; segments only for the title.
-    private func label(of option: ScenePreset) -> String {
-        guard dynamicTypeSize.isAccessibilitySize,
-              let credits = session.account?.presets.first(where: { $0.preset == option })?.credits else {
-            return option.title
-        }
-        return "\(option.title) · \(credits) credits"
-    }
-
-    /// "800 px · 3K iterations · about 3 min · 10 credits".
-    private var presetSummary: some View {
-        Text(rules.cost.map { "\(preset.summary) · \($0) credits" } ?? preset.summary)
-            .typeStyle(.data)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var cameraDenied: Bool {
-        model.cameraAccess == .denied || model.cameraAccess == .restricted
-    }
-
-    /// Off while the last scan's video is being finished.
-    private var canCapture: Bool {
-        model.hasLiDAR && !cameraDenied && !rules.blocksStart && model.scanState == .idle
-    }
-
-    /// "120 credits", or a dash until the account has loaded.
-    private var creditsText: String {
-        guard let account = session.account else {
-            return "—"
-        }
-        return "\(account.creditBalance.formatted()) credits"
-    }
-
-    private var cameraDot: DotState {
-        switch model.cameraAccess {
-        case .authorized:
-            return .done
-        case .notDetermined:
-            return .waiting
-        default:
-            return .failed
-        }
-    }
-
-    private var cameraText: String {
-        switch model.cameraAccess {
-        case .authorized:
-            return "Allowed"
-        case .notDetermined:
-            return "Asks on first scan"
-        default:
-            return "Off in Settings"
-        }
-    }
-
-    /// What stops a capture on this device, worst first.
-    @ViewBuilder
-    private var blocker: some View {
-        if !model.hasLiDAR {
-            NoticeCard(
-                tone: .neutral,
-                title: "This device has no LiDAR scanner",
-                detail: "Capture needs one: an iPhone 12 Pro or newer, or an iPad Pro with LiDAR. Your scenes still open here, in 3D."
-            )
-        } else if cameraDenied {
-            NoticeCard(
-                tone: .alarm,
-                title: "Camera access is off",
-                detail: "Splat Capture records video to build the scene. Turn on Camera for Splat Capture in Settings."
-            ) {
-                Button("Open Settings") {
-                    guard let settings = URL(string: UIApplication.openSettingsURLString) else {
-                        return
-                    }
-                    UIApplication.shared.open(settings)
-                }
-                .actionStyle(.secondary, width: .fitted)
-            }
-        }
-    }
-
-    /// What the account says about this capture: why Start is off, or a
-    /// warning with Start on.
-    @ViewBuilder
-    private var rulesNotices: some View {
-        if let block = rules.block {
-            NoticeCard(tone: .alarm, title: block.title, detail: block.detail) {
-                if case .credits = block, session.showsPurchaseLinks {
-                    Link("Add credits", destination: AppEnvironment.billingURL)
-                        .actionStyle(.secondary, width: .fitted)
-                }
-            }
-        }
-        if let warning = rules.warning {
-            NoticeCard(tone: .neutral, title: "Scenes are processing", detail: warning)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
     }
 }
 
 // MARK: - Scanning
 
-/// The camera with the scanned mesh, and the capture's numbers and controls
-/// floating over it on glass.
+/// The camera with the scanned mesh, and the capture's time, tracking and
+/// the shutter floating over it on glass. The shutter's ring fills to the
+/// 30 s minimum.
+///
+///   [×]        ● 0:18        ● Moving fast
+///
+///        ┌ Slow down ──────────────┐   only while ARKit reports
+///        └─────────────────────────┘   excessive motion
+///
+///          12 s to the 30 s minimum
+///                 (■)          Standard
 struct ScanningView: View {
 
     @ObservedObject var model: CaptureModel
@@ -545,6 +713,7 @@ struct ScanningView: View {
     /// The scan's length when that Stop was tapped; recording goes on under the dialog.
     @State private var shortStopAt: TimeInterval = 0
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if DEBUG
     @Environment(\.previewBackdrop) private var previewBackdrop
     #endif
@@ -552,6 +721,9 @@ struct ScanningView: View {
     /// Space between glass surfaces; closer ones blend on iOS 26.
     private static let glassSpacing: CGFloat = 12
     private static let recordingDot: CGFloat = 10
+    /// Most space between the Slow down card and the minimum.
+    private static let slowDownLift: CGFloat = 96
+    @ScaledMetric(relativeTo: .title) private var closeSize: CGFloat = 52
 
     var body: some View {
         ZStack {
@@ -564,59 +736,41 @@ struct ScanningView: View {
 
             VStack(spacing: Self.glassSpacing) {
                 GlassGroup(spacing: Self.glassSpacing) {
-                    HStack(alignment: .top) {
-                        HStack(spacing: 8) {
-                            // Recording.
-                            Circle()
-                                .fill(Palette.alarm)
-                                .frame(width: Self.recordingDot, height: Self.recordingDot)
-                                .accessibilityHidden(true)
-                            Text(duration)
-                                .typeStyle(.data)
-                                .monospacedDigit()
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .glassSurface(in: Capsule())
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Recording, \(duration)")
-
-                        Spacer()
-
-                        VStack(alignment: .trailing, spacing: 4) {
-                            counter("Poses", model.poseCount)
-                            counter("Frames", model.frameCount)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        // A capsule, as the timer beside it.
-                        .glassSurface(in: Capsule())
-                    }
+                    topBar
                 }
 
                 Spacer()
 
-                GlassGroup(spacing: Self.glassSpacing) {
-                    VStack(spacing: Self.glassSpacing) {
-                        readout
+                // Low, near the stop button, where the eye already is.
+                if model.tracking?.isTooFast == true {
+                    SlowDownCard()
+                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                    Spacer(minLength: 0)
+                        .frame(maxHeight: Self.slowDownLift)
+                }
 
-                        // Side by side, the same width; stacked when the
-                        // text is too large. Style, not size, marks Stop
-                        // and upload as the one to take.
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: Self.glassSpacing) {
-                                cancelButton
-                                stopButton
-                            }
-                            VStack(spacing: Self.glassSpacing) {
-                                stopButton
-                                cancelButton
-                            }
+                GlassGroup(spacing: Self.glassSpacing) {
+                    VStack(spacing: 16) {
+                        if let left = secondsToMinimum {
+                            // Whole at any text size: it wraps, and takes
+                            // its height before the space above does.
+                            Text("\(left) s to the \(Int(CaptureLength.minimum)) s minimum")
+                                .font(.subheadline.weight(.medium))
+                                .monospacedDigit()
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .glassSurface(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                .accessibilityLabel("\(left) seconds to the \(Int(CaptureLength.minimum)) second minimum")
+                                .accessibilityIdentifier("scan.minimum")
                         }
+                        shutterRow
                     }
                 }
             }
             .padding(Theme.margin)
+            .animation(.easeInOut(duration: 0.25), value: model.tracking?.isTooFast)
             // Stop came before the API's minimum. Keep recording leaves the
             // scan running; Discard throws it away as Cancel does.
             .confirmationDialog("Keep recording?", isPresented: $confirmingShortStop, titleVisibility: .visible) {
@@ -638,16 +792,147 @@ struct ScanningView: View {
         } message: {
             Text("The video and poses are deleted. Nothing is uploaded or charged.")
         }
+        .onChange(of: model.tracking?.isTooFast) { _, tooFast in
+            // VoiceOver users can't see the card come up.
+            if tooFast == true {
+                AccessibilityNotification.Announcement("Slow down").post()
+            }
+        }
     }
 
-    /// Black until ARKit's camera starts. Debug previews can put a bright
-    /// room there instead, to check the glass over a light picture.
+    /// Cancel, the time and the tracking in a row; at accessibility sizes
+    /// the tracking goes under them.
+    @ViewBuilder
+    private var topBar: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: Self.glassSpacing) {
+                HStack {
+                    closeButton
+                    Spacer()
+                    timer
+                }
+                trackingLabel
+            }
+        } else {
+            ZStack {
+                HStack(alignment: .center) {
+                    closeButton
+                    Spacer()
+                    trackingLabel
+                }
+                timer
+            }
+        }
+    }
+
+    private var closeButton: some View {
+        Button {
+            confirmingCancel = true
+        } label: {
+            Image(systemName: "xmark")
+                .font(.title3.weight(.semibold))
+                .frame(width: closeSize, height: closeSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassSurface(in: Circle(), interaction: .interactive)
+        .disabled(isStopping)
+        .accessibilityLabel("Cancel")
+        .accessibilityHint("Discards this scan")
+        .accessibilityIdentifier("scan.cancel")
+    }
+
+    /// "● 0:18", the recording dot in red.
+    private var timer: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Palette.alarm)
+                .frame(width: Self.recordingDot, height: Self.recordingDot)
+                .accessibilityHidden(true)
+            Text(clock(model.elapsed))
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .glassSurface(in: Capsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Recording, \(clock(model.elapsed))")
+        .accessibilityIdentifier("scan.timer")
+    }
+
+    /// ARKit's tracking: "● Tracking well", "● Moving fast".
+    @ViewBuilder
+    private var trackingLabel: some View {
+        if let tracking = model.tracking {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(tracking.color)
+                    .frame(width: Self.recordingDot, height: Self.recordingDot)
+                    .accessibilityHidden(true)
+                Text(tracking.text)
+                    .font(.subheadline.weight(.medium))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassSurface(in: Capsule())
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("scan.tracking")
+        }
+    }
+
+    /// The shutter in the middle, the preset to its right; at accessibility
+    /// sizes the preset goes above it.
+    @ViewBuilder
+    private var shutterRow: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 12) {
+                presetLabel
+                shutter
+            }
+        } else {
+            ZStack {
+                shutter
+                HStack {
+                    Spacer()
+                    presetLabel
+                }
+            }
+        }
+    }
+
+    private var presetLabel: some View {
+        Text(preset.title)
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .glassSurface(in: Capsule())
+            .accessibilityLabel("\(preset.title) preset")
+            .accessibilityIdentifier("scan.preset")
+    }
+
+    private var shutter: some View {
+        Button(action: stop) {
+            ShutterLabel(progress: model.elapsed / CaptureLength.minimum)
+        }
+        .buttonStyle(.plain)
+        .disabled(isStopping)
+        .accessibilityLabel("Stop and upload")
+        .accessibilityValue(secondsToMinimum.map { "\($0) seconds to the minimum" } ?? "")
+        .accessibilityIdentifier("scan.stop")
+    }
+
+    /// Black until ARKit's camera starts. Debug previews can put a picture
+    /// or a bright room there instead, to check the glass over light.
     @ViewBuilder
     private var cameraStandIn: some View {
         #if DEBUG
-        if previewBackdrop == .brightRoom {
+        switch previewBackdrop {
+        case .brightRoom:
             BrightRoom()
-        } else {
+        case .picture:
+            PreviewPicture()
+        case .black:
             Color.black
                 .ignoresSafeArea()
         }
@@ -657,52 +942,23 @@ struct ScanningView: View {
         #endif
     }
 
-    /// ARKit's tracking and the preset in one line, "● Tracking well · Fast",
-    /// smaller than the buttons under it: something to read, not to tap.
-    private var readout: some View {
-        Group {
-            if let tracking = model.tracking {
-                StatusLabel(state: tracking.dot, text: "\(tracking.text) · \(preset.title)")
-            } else {
-                Text("\(preset.title) preset")
-            }
+    /// The timer on screen decides: under the minimum, the API would refuse
+    /// the video, so ask instead of uploading.
+    private func stop() {
+        switch CaptureLength.stopAction(after: model.elapsed) {
+        case .ask:
+            shortStopAt = model.elapsed
+            confirmingShortStop = true
+        case .upload:
+            isStopping = true
+            Task { await model.stopAndUpload(preset: preset) }
         }
-        .font(.footnote)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .glassSurface(in: Capsule())
-        .accessibilityElement(children: .combine)
     }
 
-    private var stopButton: some View {
-        Button("Stop and upload") {
-            // The timer on screen decides: under the minimum, the API would
-            // refuse the video, so ask instead of uploading.
-            switch CaptureLength.stopAction(after: model.elapsed) {
-            case .ask:
-                shortStopAt = model.elapsed
-                confirmingShortStop = true
-            case .upload:
-                isStopping = true
-                Task { await model.stopAndUpload(preset: preset) }
-            }
-        }
-        .actionStyle(.primary)
-        .disabled(isStopping)
-    }
-
-    /// A scan you don't want ends here, not as a scene.
-    private var cancelButton: some View {
-        Button("Cancel") {
-            confirmingCancel = true
-        }
-        .actionStyle(.secondary)
-        .disabled(isStopping)
-    }
-
-    /// "1:05".
-    private var duration: String {
-        clock(model.elapsed)
+    /// Whole seconds left to the minimum, rounded up; `nil` once reached.
+    private var secondsToMinimum: Int? {
+        let left = CaptureLength.minimum - model.elapsed
+        return left > 0 ? Int(left.rounded(.up)) : nil
     }
 
     /// "1:05" for 65 seconds.
@@ -710,25 +966,92 @@ struct ScanningView: View {
         let seconds = Int(elapsed)
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
+}
 
-    private func counter(_ label: String, _ value: Int) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Text(value.formatted())
-                .typeStyle(.data)
-                .monospacedDigit()
+/// The stop button: a red square in a ring that fills to the minimum.
+private struct ShutterLabel: View {
+    /// Elapsed over the minimum: the ring is full from 1.
+    let progress: Double
+
+    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 84
+
+    private static let ringWidth: CGFloat = 5
+    private static let trackOpacity = 0.35
+    private static let squareShare: CGFloat = 0.42
+    private static let squareCorner: CGFloat = 10
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(.white.opacity(Self.trackOpacity), lineWidth: Self.ringWidth)
+            Circle()
+                .trim(from: 0, to: min(max(progress, 0), 1))
+                .stroke(.white, style: StrokeStyle(lineWidth: Self.ringWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 0.25), value: progress)
+            RoundedRectangle(cornerRadius: Self.squareCorner, style: .continuous)
+                .fill(Palette.alarm)
+                .frame(width: size * Self.squareShare, height: size * Self.squareShare)
         }
+        .padding(Self.ringWidth / 2)
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+    }
+}
+
+/// Over the camera while ARKit reports excessive motion. The pace bar of
+/// the design waits for thresholds tuned on real captures.
+private struct SlowDownCard: View {
+
+    @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 52
+    /// Darker than the other glass: its second line must read over a
+    /// bright room.
+    private static let shade = Color.black.opacity(0.35)
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Image(systemName: "arrow.clockwise")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: iconSize, height: iconSize)
+                .background(Palette.alarm, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Slow down")
+                    .font(.title2.bold())
+                Text("Turn slowly: 3 to 4 seconds for each turn.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous), tint: Self.shade)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("scan.slowDown")
     }
 }
 
 // MARK: - Preset names
 
 private extension ScenePreset {
-    /// "Fast", for the preset control and the scan screen.
+    /// "Fast", for the preset menu and the scan screen.
     var title: String {
         rawValue.capitalized
+    }
+}
+
+private extension TrackingStatus {
+    /// The dot's color: green, yellow or red.
+    var color: Color {
+        switch quality {
+        case .good:
+            return Palette.done
+        case .limited:
+            return Palette.caution
+        case .lost:
+            return Palette.alarm
+        }
     }
 }

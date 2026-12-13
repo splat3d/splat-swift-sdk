@@ -97,37 +97,47 @@ the scene and says it can't draw it.
 
 ## Usage
 
-1. Pick a preset. **Fast** is the default: the quickest and cheapest, good for
-   testing. The choice is remembered. The start screen also checks LiDAR,
-   camera access and what the account allows.
+1. Pick a preset in the menu beside **Start capture**, at the foot of
+   **Capture**, the start screen. **Fast** is the default: the quickest and
+   cheapest, good for testing. The choice is remembered. The start screen
+   also checks LiDAR, camera access and what the account allows, and says
+   why Start capture is off. The credits and the account are at the top
+   right
 2. Tap **Start capture**. The camera view opens with a blue mesh overlay
    showing surfaces detected by the LiDAR scanner
 3. Slowly walk around the scene you want to capture, for at least 30
    seconds: the API refuses a shorter video with a 422 `source_unusable`,
-   before charging anything
-4. Watch the **pose** and **frame** counters in the top-right, and the
-   **tracking** status above the stop button
-5. Tap **Stop and upload** when done, or **Cancel** to delete the scan
-   without uploading it. Before 30 seconds, Stop asks first and shows the
-   time recorded: **Keep recording**, or **Discard scan**, which deletes it
-   as Cancel does. The minimum is `CaptureLength.minimum` in
+   before charging anything. The ring around the stop button fills over
+   those 30 seconds, and a line counts them down
+4. The timer is at the top, beside the **tracking** status. When ARKit says
+   the phone moves too fast, a **Slow down** card shows, and VoiceOver
+   says it
+5. Tap the stop button when done, or the close button (top left) to delete
+   the scan without uploading it. Before 30 seconds, Stop asks first and
+   shows the time recorded: **Keep recording**, or **Discard scan**, which
+   deletes it as close does. The minimum is `CaptureLength.minimum` in
    `CaptureModel.swift`
 6. The app goes back to the start screen at once, with the capture at the
-   top of **Captures**, and saves, uploads and processes it from there:
+   top of **In progress**, and saves, uploads and processes it from there:
    you can start the next scan, or import 360° files, while it runs. Each
    capture is a `CaptureRun` with its own client and files. Its row shows
-   where it is; tap it to follow it step by step: upload (with bytes
-   sent), launch, process (the stage in words, and the percent), and the
-   scene's thumbnail as soon as the pipeline makes one
+   where it is ("Uploading · 48 of 112 MB", "Training · 42% · about 9 min
+   left"); tap it to follow it step by step: uploaded (with its size),
+   started on Splat3D's GPUs (with the preset), the stage in words and the
+   percent, ready to view. The time left is the API's estimate
+   (`SplatScene.estimatedTimeRemaining`), which the screen asks for every
+   30 seconds while processing. The scene's thumbnail shows as soon as the
+   pipeline makes one. Once the upload is done, the app can be left;
+   **Scan something else** goes back to the camera
 7. When done, the capture's screen shows the preset and the training time,
    and **View in 3D** explores the scene in the app. **Open on
    splat-3d.com** (the web viewer) and **Delete scene** are in the **More**
    menu (…) at the top right. **Done** takes it off the start screen; the
    scene stays in Scenes
 
-**Scenes** (top right) lists the account's latest scenes with their status
-and preset. A complete one opens in 3D. Swipe or long-press a row to delete
-it.
+**Scenes**, on the start screen, shows the latest complete scenes with who
+can open them; one opens in 3D. **See all** lists every scene with its
+status and preset. Swipe or long-press a row to delete it.
 
 ## When a run stops
 
@@ -170,12 +180,18 @@ xcrun simctl launch booted com.splat3d.SplatCapture -SplatPreviewState paused-cr
 ```
 
 A state ending in `-accessibility`, such as `home-accessibility`, shows it at
-the largest Dynamic Type size. `scanning-bright` and
-`viewer-orbit-bright` put a bright room behind the overlays instead of the
-Simulator's black, to check that the glass stays legible over a light
-picture. `viewer-info` opens the info sheet on a scene with every detail,
+accessibility size 3 (AX3). The camera and the viewer show a scene's
+picture where the camera or the splats would be, since the Simulator draws
+neither; `scanning-bright` and `viewer-orbit-bright` put a bright room
+there instead, to check that the glass stays legible over a light picture.
+`viewer-info` opens the info sheet on a scene with every detail,
 `viewer-info-legacy` on one from an API before 1.5.0, and
-`viewer-info-full` shows the sheet's whole list.
+`viewer-info-full` shows the sheet's whole list. `viewer-share` opens the
+share sheet on a link-only scene, `viewer-share-private` on a private one.
+The pictures are thumbnails of public scenes with nobody in them; the
+second (`Preview Content/`) is a development asset, so archives leave it
+out. For dark mode, set the Simulator's: `xcrun simctl ui <device>
+appearance dark`.
 
 Release builds don't contain it.
 
@@ -184,7 +200,7 @@ Release builds don't contain it.
 The viewer downloads the scene's SPZ, the compressed format SplatKit reads,
 showing the bytes as they arrive, then hands the file to SplatKit.
 
-The controls are in the toolbar at the bottom:
+The controls float at the bottom, on glass:
 
 - **Orbit** (default): drag to circle the scene, pinch to move in or out
 - **Look**: drag to turn on the spot; hold the arrows to move forward or back
@@ -193,6 +209,15 @@ The controls are in the toolbar at the bottom:
 - **Reset** (the target icon): back to the starting view
 - In Debug builds, the line at the top is SplatKit's frame rate and splats
   drawn
+
+**Share** (top right) opens a sheet: who can open the scene (**Private**,
+only you; **Link**, anyone with the link; **Public**, anyone, and the
+gallery lists it), set with `SplatClient.updateScene(id:_:)` and
+`SceneUpdate(visibility:)`; the link with **Copy**; **Share link**, the
+system share sheet; and **Open on splat-3d.com**. As on splat-3d.com,
+sharing or copying the link of a private scene makes it link-only, so the
+link opens for whoever gets it. A change the API refuses goes back, and the
+sheet says why.
 
 **Info** (top right) opens the scene's details in a sheet. First, as on
 the Ready screen: the preset, training and total processing time, and the
@@ -273,8 +298,9 @@ Key sections are marked with `// MARK: - Splat3D Integration` comments:
 | `CaptureStore.swift` | Each capture on disk, for resuming after a relaunch |
 | `ContentView.swift` | Start screen, camera view, navigation |
 | `RunViews.swift` | A capture's progress, paused, failed and complete screens, and its row on the start screen |
-| `RecentScenesView.swift` | Scenes: list, thumbnails, delete |
-| `SceneViewer.swift`, `SplatWorldView.swift` | The 3D viewer |
+| `RecentScenesView.swift` | Scenes: list, thumbnails, delete; the start screen's grid |
+| `SceneViewer.swift`, `SplatWorldView.swift` | The 3D viewer and its tools |
+| `ShareSheet.swift` | Sharing a scene: who can open it, and its link |
 | `SceneInfo.swift` | The viewer's info sheet, and how scene facts are written |
 | `Theme.swift` | Splat3D's look: colors, type, cards, glass buttons and surfaces, the mark |
 | `PreviewHarness.swift` | Debug only: every state, with made-up data |
@@ -335,9 +361,9 @@ use bordered capsule buttons on a bar at the foot, and material overlays.
 The app follows the system's light or dark appearance, Increase Contrast
 and Dynamic Type.
 
-Headlines are set in Hanken Grotesk, and scene IDs, numbers and sizes in
-Martian Mono at 87.5% width; both are bundled in `Fonts/`. Everything else is
-the system font. `Theme.swift` holds the switch between glass and the
+Type is the system's: SF Pro, with SF Mono for scene IDs, and the text
+styles, so it follows Dynamic Type. `Theme.swift` holds the switch between
+glass and the
 fallback, so the views never check the OS version. The app icon is mark G·5
 on ink, drawn in the app by `Mark` in `Theme.swift`, which also fills the
 complete screen's picture until the thumbnail arrives.
@@ -371,10 +397,3 @@ Before archiving:
 (c) 2026 Juan Ignacio Andrade, under the MIT License. Its XCFramework carries
 the notices of what it bundles (SPZ, Zstandard, JSON for Modern C++ and
 splat-transform) in `SplatKitCore.xcframework/Notices`.
-
-[Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), copyright
-2021 The Hanken Grotesk Project Authors, and
-[Martian Mono](https://github.com/evilmartians/mono), copyright 2021 The
-Martian Mono Project Authors, are under the SIL Open Font License 1.1. The
-fonts are the unmodified variable files from Google Fonts, renamed; their
-licenses are in `Fonts/` and ship in the app.
