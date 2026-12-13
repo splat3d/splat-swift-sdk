@@ -168,6 +168,18 @@ if let holdout = scene.psnrHoldout {
 }
 ```
 
+### Visibility
+
+From API 1.15.0 on, `scene.visibility` says who can open a scene's `viewerURL`: `.private` (only you, signed in), `.link` (anyone with the link; the gallery doesn't list it) or `.public` (anyone; the gallery may list it). Older servers send only `is_public`, which reads `.public` or `.private`. `scene.isPublic` stays, `true` for both `.link` and `.public`.
+
+```swift
+var update = SceneUpdate()
+update.visibility = .link
+let scene = try await client.updateScene(id: sceneID, update)
+```
+
+`SceneUpdate.isPublic` is deprecated: it can't make a scene link-only, and `true` leaves a link-only scene as it is. The API refuses a body with both fields, so an update sends one: no initializer takes both, and setting one replaces the other.
+
 ### Retries, Timeouts, and Resuming
 
 Reads and `processScene` retry network failures, 5xx responses and rate limits up to three times with exponential backoff and jitter, waiting out a `Retry-After` of up to 60 seconds. A used-up monthly quota (`quota_exceeded`) and a launch the API failed for good (`upstream_error`) are not retried. Creating, retraining, updating, deleting and cancelling are never retried, because the API cannot deduplicate them yet.

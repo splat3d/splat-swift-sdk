@@ -14,6 +14,6 @@ private typealias RealityKitScene = Scene
 private typealias PublicTypes = (
     ARKitPose, CaptureResult, ModelFormat, SceneLaunch, ScenePage,
     SceneParams, ScenePreset, SceneSequence, SceneStatus, SceneUpdate,
-    SplatClient, SplatError, SplatScene, Usage
+    SceneVisibility, SplatClient, SplatError, SplatScene, Usage
 )
 #endif

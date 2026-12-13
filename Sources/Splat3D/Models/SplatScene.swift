@@ -154,8 +154,18 @@ public struct SplatScene: Codable, Identifiable, Sendable, Equatable {
     /// Current processing status.
     public let status: SceneStatus
 
-    /// Whether the scene is publicly viewable.
+    /// Whether others can open the scene: `true` when ``visibility`` is
+    /// ``SceneVisibility/link`` or ``SceneVisibility/public``. Read
+    /// ``visibility`` to tell them apart.
     public let isPublic: Bool
+
+    /// Who can open the scene: ``SceneVisibility/private``,
+    /// ``SceneVisibility/link`` or ``SceneVisibility/public``.
+    ///
+    /// Servers before API 1.15.0 send only `is_public`, which reads
+    /// ``SceneVisibility/public`` when `true` and ``SceneVisibility/private``
+    /// when `false`.
+    public let visibility: SceneVisibility
 
     /// Pipeline stage while processing, e.g. `"training"`; `nil` otherwise,
     /// including once complete.
@@ -279,6 +289,7 @@ public struct SplatScene: Codable, Identifiable, Sendable, Equatable {
         case address
         case status
         case isPublic = "is_public"
+        case visibility
         case processingStage = "processing_stage"
         case processingPct = "processing_pct"
         case estimatedTimeRemaining = "eta_seconds"
@@ -315,6 +326,10 @@ public struct SplatScene: Codable, Identifiable, Sendable, Equatable {
         address = try container.decodeIfPresent(String.self, forKey: .address)
         status = try container.decode(SceneStatus.self, forKey: .status)
         isPublic = try container.decodeIfPresent(Bool.self, forKey: .isPublic) ?? false
+        // Visibility (API 1.15.0). Older servers send is_public alone, which
+        // can't say link-only.
+        visibility = try container.decodeIfPresent(SceneVisibility.self, forKey: .visibility)
+            ?? (isPublic ? .public : .private)
         processingStage = try container.decodeIfPresent(String.self, forKey: .processingStage)
         processingPct = try container.decodeIfPresent(Double.self, forKey: .processingPct)
         estimatedTimeRemaining = try container.decodeIfPresent(TimeInterval.self, forKey: .estimatedTimeRemaining)
@@ -374,6 +389,7 @@ public struct SplatScene: Codable, Identifiable, Sendable, Equatable {
         try container.encodeIfPresent(address, forKey: .address)
         try container.encode(status, forKey: .status)
         try container.encode(isPublic, forKey: .isPublic)
+        try container.encode(visibility, forKey: .visibility)
         try container.encodeIfPresent(processingStage, forKey: .processingStage)
         try container.encodeIfPresent(processingPct, forKey: .processingPct)
         try container.encodeIfPresent(estimatedTimeRemaining, forKey: .estimatedTimeRemaining)
@@ -407,12 +423,18 @@ public struct SplatScene: Codable, Identifiable, Sendable, Equatable {
     }
 
     /// Memberwise initializer for testing and internal use.
+    ///
+    /// A `visibility` sets ``isPublic`` too, `true` unless it is
+    /// ``SceneVisibility/private``. Without one, `isPublic` picks
+    /// ``SceneVisibility/public`` or ``SceneVisibility/private``, as an
+    /// answer from before API 1.15.0 reads.
     public init(
         id: String,
         title: String? = nil,
         address: String? = nil,
         status: SceneStatus,
         isPublic: Bool = false,
+        visibility: SceneVisibility? = nil,
         processingStage: String? = nil,
         processingPct: Double? = nil,
         estimatedTimeRemaining: TimeInterval? = nil,
@@ -438,7 +460,8 @@ public struct SplatScene: Codable, Identifiable, Sendable, Equatable {
         self.title = title
         self.address = address
         self.status = status
-        self.isPublic = isPublic
+        self.isPublic = visibility.map { $0 != .private } ?? isPublic
+        self.visibility = visibility ?? (isPublic ? .public : .private)
         self.processingStage = processingStage
         self.processingPct = processingPct
         self.estimatedTimeRemaining = estimatedTimeRemaining
@@ -469,6 +492,7 @@ public struct SplatScene: Codable, Identifiable, Sendable, Equatable {
             && lhs.address == rhs.address
             && lhs.status == rhs.status
             && lhs.isPublic == rhs.isPublic
+            && lhs.visibility == rhs.visibility
             && lhs.processingStage == rhs.processingStage
             && lhs.processingPct == rhs.processingPct
             && lhs.estimatedTimeRemaining == rhs.estimatedTimeRemaining

@@ -11,6 +11,17 @@ All notable changes to Splat3D. Versions follow [Semantic Versioning](https://se
   without regard to case; every other file stays `video/mp4`.
 - A `.zip` passed to `createAndProcess` uploads as `application/zip`, so a set
   of photos, Insta360 `.insp` photos included, can be sent as one scene.
+- `SceneVisibility` (`.private`, `.link`, `.public`; open, so a value the API
+  adds later decodes), `SplatScene.visibility` and `SceneUpdate.visibility`,
+  for API 1.15.0's link-only scenes, and a `visibility:` argument on
+  `SplatScene`'s initializer. A server without `visibility` reads as
+  `.public` or `.private` from `is_public`.
+
+### Deprecated
+
+- `SceneUpdate.isPublic` and `SceneUpdate(title:address:description:isPublic:)`:
+  use `visibility`. An update sends one of the two, never both, which the API
+  refuses: setting one replaces the other.
 
 ## 1.1.0
 
