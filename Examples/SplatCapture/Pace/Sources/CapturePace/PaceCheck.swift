@@ -18,8 +18,9 @@ public struct PaceCheck: Sendable {
 
     // MARK: Limits
     //
-    // Starting values, not measured: Zach tunes them on real captures with
-    // the Debug readout on the scan screen.
+    // Starting values, not measured. Checked by eye on Zach's iPhone on
+    // 2026-12-13, where a fast swing showed "Moving fast". To tune them,
+    // read the numbers off the Debug readout on the scan screen.
 
     /// The most blur allowed, from a turn or a move, in pixels of ARKit's
     /// camera image: about 1% of a 1920 px wide image. With a 1/60 s
