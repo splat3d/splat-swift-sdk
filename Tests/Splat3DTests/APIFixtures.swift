@@ -299,6 +299,28 @@ enum Fixture {
         completeSceneWithDetails.replacingOccurrences(of: "\"preset\": \"standard\"", with: "\"preset\": \"\(preset)\"")
     }
 
+    // MARK: - Visibility (API 1.15.0)
+    //
+    // gaussian-splatting S3D-631 adds `visibility` (private, link or public)
+    // to every scene answer, beside `is_public`, which reads true for link
+    // and public (toPublicScene in api/src/lib/scenes.ts, sceneSchema in
+    // api/src/routes/schemas.ts). The pinned spec predates it, so
+    // ContractTests lists the key as undeclared until the spec is refreshed.
+    // Scene fixtures without the key are answers of servers before it.
+
+    /// GET /v1/scenes/{id} → 200 from API 1.15.0 for a complete scene anyone
+    /// with the link can open. PATCH answers the same shape.
+    static let linkScene = completeScene(visibility: "link", isPublic: true)
+
+    /// ``completeSceneWithDetails`` with `is_public` and `visibility` as
+    /// given, e.g. a visibility the API adds after this SDK.
+    static func completeScene(visibility: String, isPublic: Bool) -> String {
+        completeSceneWithDetails.replacingOccurrences(
+            of: "\"is_public\": false,",
+            with: "\"is_public\": \(isPublic),\n        \"visibility\": \"\(visibility)\","
+        )
+    }
+
     // MARK: - Quality metrics
     //
     // ssim, psnr_holdout and ssim_holdout: GET has sent them since S3D-174,

@@ -500,3 +500,79 @@ extension SplatClientTests {
         }
     }
 }
+
+// MARK: - Visibility (API 1.15.0)
+//
+// visibility, private, link or public (S3D-631; sceneSchema in
+// api/src/routes/schemas.ts). is_public stays for older clients and reads
+// true for link and public. A server from before visibility sends is_public
+// alone, which can't say link-only.
+
+extension SplatClientTests {
+
+    /// The values API 1.15.0 sends: SCENE_VISIBILITIES in
+    /// packages/core/src/visibility.ts, the enum of sceneSchema's `visibility`.
+    static let apiVisibilities = ["private", "link", "public"]
+
+    func testEveryVisibilityDecodes() async throws {
+        // Each value beside the is_public the API sends with it.
+        let answers: [(raw: String, isPublic: Bool, expected: SceneVisibility)] = [
+            ("private", false, .private),
+            ("link", true, .link),
+            ("public", true, .public),
+        ]
+
+        for answer in answers {
+            let scene = try await scene(from: Fixture.completeScene(visibility: answer.raw, isPublic: answer.isPublic))
+
+            XCTAssertEqual(scene.visibility, answer.expected, answer.raw)
+            XCTAssertEqual(scene.isPublic, answer.isPublic, answer.raw)
+        }
+        XCTAssertEqual(SceneVisibility.allCases.map(\.rawValue), Self.apiVisibilities)
+    }
+
+    func testOlderAPIsTakeTheVisibilityFromIsPublic() async throws {
+        // Neither fixture has the key: is_public false, then true.
+        let privateScene = try await scene(from: Fixture.completeScene)
+        let publicScene = try await scene(from: Fixture.updatedScene)
+
+        XCTAssertEqual(privateScene.visibility, .private)
+        XCTAssertEqual(publicScene.visibility, .public)
+    }
+
+    func testUnknownVisibilityDecodesInsteadOfThrowing() async throws {
+        let scene = try await scene(from: Fixture.completeScene(visibility: "team", isPublic: true))
+
+        XCTAssertEqual(scene.visibility, SceneVisibility(rawValue: "team"))
+        XCTAssertEqual(scene.visibility.description, "team")
+        XCTAssertTrue(scene.isPublic)
+    }
+
+    func testEncodingKeepsTheVisibility() async throws {
+        let scene = try await scene(from: Fixture.linkScene)
+
+        let again = try JSONDecoder().decode(SplatScene.self, from: JSONEncoder().encode(scene))
+
+        XCTAssertEqual(again, scene)
+        XCTAssertEqual(again.visibility, .link)
+        XCTAssertTrue(again.isPublic)
+    }
+
+    func testVisibilityTakesPartInEquality() {
+        let link = SplatScene(id: "local", status: .complete, visibility: .link, createdAt: .distantPast, updatedAt: .distantPast)
+        let shared = SplatScene(id: "local", status: .complete, visibility: .public, createdAt: .distantPast, updatedAt: .distantPast)
+
+        XCTAssertEqual(link.isPublic, shared.isPublic)
+        XCTAssertNotEqual(link, shared)
+    }
+
+    func testTheInitializerKeepsVisibilityAndIsPublicAgreeing() {
+        // Without a visibility, isPublic picks one, as an older server's answer reads.
+        XCTAssertEqual(SplatScene(id: "local", status: .complete).visibility, .private)
+        XCTAssertEqual(SplatScene(id: "local", status: .complete, isPublic: true).visibility, .public)
+
+        // A visibility wins, and isPublic follows it as the API's does.
+        XCTAssertTrue(SplatScene(id: "local", status: .complete, visibility: .link).isPublic)
+        XCTAssertFalse(SplatScene(id: "local", status: .complete, isPublic: true, visibility: .private).isPublic)
+    }
+}
