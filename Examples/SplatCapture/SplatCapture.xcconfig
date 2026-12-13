@@ -23,4 +23,4 @@ POSTHOG_PROJECT_KEY = phc_tYPcTb4LLeeCbeQrNeeujKLTcfzCNj4FzM9whc29JPsd
 POSTHOG_HOST = splat-3d.com/rx
 // Sentry: the DSN from the SplatCapture project's Client Keys, without
 // `https://`, e.g. <key>@o<org>.ingest.us.sentry.io/<project>.
-SENTRY_DSN =
+SENTRY_DSN = ae3abb9687bdda642d82f7abc60c1558@o4511259761901568.ingest.us.sentry.io/4512592186376192

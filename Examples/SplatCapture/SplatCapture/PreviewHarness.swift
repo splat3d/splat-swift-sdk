@@ -141,12 +141,19 @@ struct PreviewHarness: View {
     private static let created = Date().addingTimeInterval(-3 * hour)
     private static let megabyte: Int64 = 1_000_000
     private static let minute: TimeInterval = 60
-    private static let launched = created.addingTimeInterval(minute)
 
     /// Public scenes' thumbnails with nobody in them.
     private static let cathedral = UIImage(named: "WelcomeScene")
     private static let flowers = UIImage(named: "PreviewFlowers")
     private static let flowersID = "83b6a0f93ce9"
+
+    /// The real scenes' dates, from prod: Saint Patrick's created
+    /// 2026-04-22 19:54:03 UTC, run 19:54:13 to 20:12:48; the flowers
+    /// created 2026-07-03 16:06:04 UTC.
+    private static let cathedralCreated = Date(timeIntervalSince1970: 1_776_887_643)
+    private static let cathedralStarted = Date(timeIntervalSince1970: 1_776_887_653)
+    private static let cathedralCompleted = Date(timeIntervalSince1970: 1_776_888_768)
+    private static let flowersCreated = Date(timeIntervalSince1970: 1_783_094_764)
 
     /// Home's and Scenes' pictures, by scene ID.
     private static var pictures: [String: UIImage] {
@@ -156,26 +163,25 @@ struct PreviewHarness: View {
         return pictures
     }
 
-    /// A Standard scene with every detail API 1.5.0 sends: 4 min 36 s of
-    /// training in a 9 min 46 s run. Shared by link.
+    /// The real scene, with every detail API 1.5.0 sends, as prod has it:
+    /// an Ultra run of 8 min 13 s of training in 18 min 35 s. Public.
     private static let scene = SplatScene(
         id: sceneID,
         title: "Saint Patrick’s Cathedral",
         status: .complete,
         isPublic: true,
-        visibility: .link,
-        numGaussians: 1_940_000,
+        visibility: .public,
+        numGaussians: 4_347_831,
         viewerURL: URL(string: "https://splat-3d.com/tour/\(sceneID)"),
-        createdAt: created,
-        preset: .standard,
-        psnr: 27.62,
-        trainingTime: 276.4,
-        processingStartedAt: launched,
-        processingCompletedAt: launched.addingTimeInterval(586),
-        modelSizes: SplatScene.ModelSizes(spz: 41_200_000, sog: 28_400_000, ply: 481_100_000),
-        psnrHoldout: 24.31,
-        ssimHoldout: 0.812,
-        ssim: 0.874
+        createdAt: cathedralCreated,
+        preset: .ultra,
+        psnr: 29.89,
+        trainingTime: 493.1,
+        processingStartedAt: cathedralStarted,
+        processingCompletedAt: cathedralCompleted,
+        modelSizes: SplatScene.ModelSizes(spz: 37_951_861, sog: 30_040_692, ply: 472_001_478),
+        psnrHoldout: 22.72,
+        ssimHoldout: 0.8155
     )
 
     /// A public scene, second on Home.
@@ -185,10 +191,10 @@ struct PreviewHarness: View {
         status: .complete,
         isPublic: true,
         visibility: .public,
-        numGaussians: 3_300_000,
+        numGaussians: 3_345_364,
         viewerURL: URL(string: "https://splat-3d.com/tour/\(flowersID)"),
-        createdAt: created.addingTimeInterval(-26 * hour),
-        preset: .quality
+        createdAt: flowersCreated,
+        preset: .standard
     )
 
     /// The scene, kept to its owner.
@@ -199,8 +205,8 @@ struct PreviewHarness: View {
         visibility: .private,
         numGaussians: scene.numGaussians,
         viewerURL: scene.viewerURL,
-        createdAt: created,
-        preset: .standard
+        createdAt: cathedralCreated,
+        preset: .ultra
     )
 
     /// The same scene as SDKs before the scene details decoded it, from an
@@ -212,7 +218,7 @@ struct PreviewHarness: View {
         numGaussians: scene.numGaussians,
         viewerURL: scene.viewerURL,
         format: .sog,
-        createdAt: created
+        createdAt: cathedralCreated
     )
 
     private static func interruption(_ phase: SplatError.Interruption.Phase, _ underlying: Error) -> SplatError {
@@ -303,7 +309,7 @@ struct PreviewHarness: View {
         case "processing", "processing-offline":
             return CaptureRun.preview(.running(processing), title: runTitle(minutesAgo: 43), preset: .standard, thumbnail: flowers)
         case "complete":
-            return CaptureRun.preview(.complete(scene), title: scene.displayTitle, preset: .standard, thumbnail: cathedral)
+            return CaptureRun.preview(.complete(scene), title: scene.displayTitle, preset: .ultra, thumbnail: cathedral)
         default:
             return runState(state).map { CaptureRun.preview($0, title: runTitle(minutesAgo: 0), preset: .standard) }
         }
