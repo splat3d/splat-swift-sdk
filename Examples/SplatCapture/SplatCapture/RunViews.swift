@@ -161,92 +161,283 @@ struct RunProgressBar: View {
 
 // MARK: - Running
 
+/// A capture on its way: its picture with the stage on it, how far, the
+/// four steps, and whether the app can be left. Scan something else goes
+/// back to the camera.
+///
+///   ┌─────────────────────────┐
+///   │ picture                 │
+///   │ (◌ Training the splats) │
+///   └─────────────────────────┘
+///   42%          About 9 min left
+///   ━━━━━━━━━━━━━──────────────
+///   ✓ Uploaded              112 MB
+///   ✓ Started on Splat3D's GPUs   Standard
+///   ◌ Training the splats      42%
+///   ◷ Ready to view
+///   ⓘ You can leave the app
 struct RunningView: View {
+    let title: String
     let progress: RunProgress
+    let preset: ScenePreset
     let thumbnail: UIImage?
     let isOnline: Bool
+    let onScanAgain: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
 
     private static let percent: Double = 100
-    private static let previewHeight: CGFloat = 200
+    private static let pictureAspect: CGFloat = 1.6
+    private static let pictureCorner: CGFloat = 28
 
     var body: some View {
-        Screen(title: "Running", sceneID: progress.sceneID, headline: title, lead: lead) {
-            Section {
-                StepRow(name: "Save capture", state: state(of: .saving), detail: progress.step > .saving ? .words("Done") : nil)
-                StepRow(name: "Upload", state: state(of: .uploading), detail: uploadDetail)
-                StepRow(name: "Launch", state: state(of: .launching), detail: launchDetail)
-                StepRow(name: "Process", note: processNote, state: state(of: .processing), detail: processDetail)
-                StepRow(name: "Ready", state: .waiting, detail: nil)
-            } footer: {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                picture
                 if let fraction {
-                    RunProgressBar(label: progress.step == .uploading ? "Upload" : "Processing", fraction: fraction)
-                        .padding(.top, 4)
+                    numbers(fraction)
                 }
-            }
-
-            if !isOnline {
-                NoticeCard(
-                    tone: .neutral,
-                    title: "You're offline",
-                    detail: "A job that started keeps running on the server. Splat Capture catches up when you're back online."
-                )
-            }
-
-            if let thumbnail {
-                Section("Preview") {
-                    // Edge to edge: the list rounds it with the section.
-                    Image(uiImage: thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: Self.previewHeight)
-                        .clipped()
-                        .listRowInsets(EdgeInsets())
-                        .accessibilityLabel("Preview of the scene")
+                steps
+                if !isOnline {
+                    offline
                 }
+                leaving
             }
+            .padding(.horizontal, Theme.margin)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .background(Palette.ground)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .actionBar {
+            Button(action: onScanAgain) {
+                Label("Scan something else", systemImage: "camera")
+            }
+            .actionStyle(.primary)
+            .accessibilityIdentifier("run.scanAgain")
         }
     }
 
-    private var title: String {
+    // MARK: Picture
+
+    /// The scene's thumbnail once the API has one, with the stage on it.
+    private var picture: some View {
+        ThumbnailPlaceholder(style: .mark)
+            .overlay {
+                if let thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .aspectRatio(Self.pictureAspect, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: Self.pictureCorner, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                stageChip
+                    .padding(14)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(stage)
+            .accessibilityIdentifier("run.stage")
+    }
+
+    /// "◌ Training the splats", on dark glass over the picture; on the
+    /// placeholder, the screen's own.
+    private var stageChip: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text(stage)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassSurface(in: Capsule())
+        .environment(\.colorScheme, thumbnail == nil ? colorScheme : .dark)
+    }
+
+    // MARK: Numbers
+
+    /// "42%" and the time left or the bytes, over a bar. Stacked at
+    /// accessibility sizes.
+    private func numbers(_ fraction: Double) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+            layout {
+                Text("\(Int((fraction * Self.percent).rounded(.down)))%")
+                    .font(.largeTitle.bold())
+                    .monospacedDigit()
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Spacer()
+                }
+                if let aside {
+                    Text(aside)
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("run.percent")
+            RunProgressBar(label: progress.step == .uploading ? "Upload" : "Processing", fraction: fraction)
+        }
+    }
+
+    /// "About 9 min left" while processing, "48 of 112 MB" while uploading.
+    private var aside: String? {
+        switch progress.step {
+        case .uploading:
+            return progress.uploadBytes
+        case .processing:
+            return progress.timeLeft.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        case .saving, .launching:
+            return nil
+        }
+    }
+
+    // MARK: Steps
+
+    private var steps: some View {
+        Card {
+            StepRow(name: uploadName, state: state(of: .uploading), detail: uploadDetail)
+            Divider().padding(.leading, StepRow.textInset)
+            StepRow(
+                name: progress.step > .launching ? "Started on Splat3D’s GPUs" : "Starting on Splat3D’s GPUs",
+                state: state(of: .launching),
+                detail: preset.rawValue.capitalized
+            )
+            Divider().padding(.leading, StepRow.textInset)
+            StepRow(name: processName, state: state(of: .processing), detail: processDetail)
+            Divider().padding(.leading, StepRow.textInset)
+            StepRow(name: "Ready to view", state: .waiting, detail: nil)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("run.steps")
+    }
+
+    private var uploadName: String {
+        switch progress.step {
+        case .saving:
+            return "Saving the capture"
+        case .uploading:
+            return "Uploading"
+        case .launching, .processing:
+            return "Uploaded"
+        }
+    }
+
+    /// The size once it is up; the bytes so far while uploading.
+    private var uploadDetail: String? {
+        if progress.step > .uploading {
+            return progress.bytesTotal.map { $0.formatted(.byteCount(style: .file)) }
+        }
+        return progress.step == .uploading ? progress.uploadBytes : nil
+    }
+
+    /// The stage in words while processing; before, the stage most of the
+    /// time goes to. A status this app doesn't know reads "Working".
+    private var processName: String {
+        guard progress.step == .processing else {
+            return SceneStatus.training.displayName
+        }
+        return progress.status?.displayName ?? "Processing"
+    }
+
+    private var processDetail: String? {
+        guard progress.step == .processing, let percent = progress.percent else {
+            return nil
+        }
+        return "\(Int(percent))%"
+    }
+
+    private func state(of step: RunProgress.Step) -> StepState {
+        // Saving is the upload step's start.
+        let current = max(progress.step, .uploading)
+        if current > step {
+            return .done
+        }
+        guard current == step else {
+            return .waiting
+        }
+        // A ring while there is a measure of how far, a spinner until then.
+        switch step {
+        case .uploading:
+            return .current(progress.uploadFraction.map { .running($0) } ?? .busy)
+        case .processing:
+            return .current(progress.percent.map { .running($0 / Self.percent) } ?? .busy)
+        default:
+            return .current(.busy)
+        }
+    }
+
+    // MARK: Leaving
+
+    /// Training goes on without the app; an upload doesn't.
+    private var leaving: some View {
+        let uploaded = progress.step >= .launching
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: "info.circle")
+                .font(.title3)
+                .foregroundStyle(Palette.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                if uploaded {
+                    Text("You can leave the app")
+                        .font(.headline)
+                    Text("Training keeps going. The app catches up when you come back.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Keep the app open until the upload finishes.")
+                        .font(.headline)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .background(Palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.cardCorner, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("run.leaving")
+    }
+
+    private var offline: some View {
+        Card {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "wifi.slash")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("You're offline")
+                        .font(.headline)
+                    Text("A job that started keeps running on the server. Splat3D Capture catches up when you're back online.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(18)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Helpers
+
+    private var stage: String {
         switch progress.step {
         case .saving:
             return "Saving the capture"
         case .uploading:
             return "Uploading"
         case .launching:
-            return "Starting processing"
+            return "Starting on Splat3D’s GPUs"
         case .processing:
-            return "Processing"
-        }
-    }
-
-    private var lead: String {
-        switch progress.step {
-        case .saving, .uploading:
-            return "Keep Splat Capture open until the upload is done; you can scan something else meanwhile. If you leave, it pauses, and picks up when you're back."
-        case .launching:
-            return "Splat3D checks the upload and starts a GPU job. A launch sent twice is still charged once."
-        case .processing:
-            return "This runs on Splat3D's GPUs. You can scan something else, or leave the app: it checks in again when you come back."
-        }
-    }
-
-    private func state(of step: RunProgress.Step) -> DotState {
-        if progress.step > step {
-            return .done
-        }
-        guard progress.step == step else {
-            return .waiting
-        }
-        // A ring while there is a measure of how far, a spinner until then.
-        switch step {
-        case .uploading:
-            return progress.uploadFraction.map { .running($0) } ?? .busy
-        case .processing:
-            return progress.percent.map { .running($0 / Self.percent) } ?? .busy
-        default:
-            return .busy
+            return processName
         }
     }
 
@@ -256,101 +447,126 @@ struct RunningView: View {
             return progress.uploadFraction
         case .processing:
             return progress.percent.map { $0 / Self.percent }
-        default:
+        case .saving, .launching:
             return nil
         }
-    }
-
-    private var uploadDetail: StepDetail? {
-        if progress.step > .uploading {
-            return .words("Done")
-        }
-        guard progress.step == .uploading else {
-            return nil
-        }
-        return progress.uploadBytes.map { .data($0) } ?? .words("Starting")
-    }
-
-    private var launchDetail: StepDetail? {
-        if progress.step > .launching {
-            return .words("Accepted")
-        }
-        return progress.step == .launching ? .words("Sending") : nil
-    }
-
-    /// The status in words; any status the app doesn't know reads "Working".
-    private var processNote: String? {
-        progress.step == .processing ? progress.status?.displayName : nil
-    }
-
-    /// The percent, "42%", once the API sends one. The status is in the
-    /// note, in words: the API's own name for it is for code, not people.
-    private var processDetail: StepDetail? {
-        guard progress.step == .processing, let percent = progress.percent else {
-            return nil
-        }
-        return .data("\(Int(percent))%")
     }
 }
 
-/// A step's detail, beside its name: words in the system font, numbers in
-/// mono.
-private enum StepDetail {
-    /// "Done", "Sending".
-    case words(String)
-    /// "48 MB of 112 MB", "42%".
-    case data(String)
+/// Where a step is.
+private enum StepState: Equatable {
+    case done
+    case current(DotState)
+    case waiting
 }
 
-/// One step of a run: dot, name, optional note, and a detail.
+/// One step of a run: a check, a ring or a clock, the name, and a detail.
 private struct StepRow: View {
     let name: String
-    var note: String?
-    let state: DotState
-    let detail: StepDetail?
+    let state: StepState
+    let detail: String?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 26
+
+    /// Where a divider between rows starts: past the icon.
+    static let textInset: CGFloat = 18 + 26 + 14
 
     var body: some View {
-        // At accessibility sizes the dot sits by the name: centred, it fell
-        // beside whichever line of the stacked note and detail was midway.
-        HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 10) {
-            StatusDot(state: state)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 14) {
+            icon
+                .frame(width: iconSize, height: iconSize)
+            // At accessibility sizes the detail goes under the name, whole.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+            layout {
                 Text(name)
+                    .fontWeight(isCurrent ? .semibold : .regular)
                     .foregroundStyle(state == .waiting ? .secondary : .primary)
-                if let note {
-                    Text(note)
-                        .font(.footnote)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Spacer(minLength: 8)
+                }
+                if let detail {
+                    Text(detail)
                         .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
-                // At accessibility sizes there is no room beside the name:
-                // the detail goes under it, whole.
-                if dynamicTypeSize.isAccessibilitySize, let detail {
-                    detailText(detail)
-                }
-            }
-            Spacer(minLength: 8)
-            if !dynamicTypeSize.isAccessibilitySize, let detail {
-                detailText(detail)
-                    .lineLimit(1)
             }
         }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(accessibilityState)
+    }
+
+    private var isCurrent: Bool {
+        if case .current = state {
+            return true
+        }
+        return false
     }
 
     @ViewBuilder
-    private func detailText(_ detail: StepDetail) -> some View {
-        switch detail {
-        case .words(let words):
-            Text(words)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        case .data(let data):
-            Text(data)
-                .typeStyle(.data)
-                .foregroundStyle(.secondary)
+    private var icon: some View {
+        switch state {
+        case .done:
+            Image(systemName: "checkmark.circle")
+                .font(.title3)
+                .foregroundStyle(Palette.done)
+                .accessibilityHidden(true)
+        case .current(let dot):
+            ProgressRing(state: dot)
+        case .waiting:
+            Image(systemName: "clock")
+                .font(.title3)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
+    }
+
+    private var accessibilityState: String {
+        switch state {
+        case .done:
+            return "Done"
+        case .current:
+            return "In progress"
+        case .waiting:
+            return "Not started"
+        }
+    }
+}
+
+/// Progress as a ring in the accent, filling from twelve o'clock, or a
+/// spinner when there's no measure of how far.
+struct ProgressRing: View {
+    let state: DotState
+
+    private static let lineWidth: CGFloat = 3
+    /// The least of the ring that shows, so 0% still reads as started.
+    private static let minimumArc = 0.08
+
+    var body: some View {
+        Group {
+            switch state {
+            case .running(let fraction):
+                ZStack {
+                    Circle()
+                        .stroke(Palette.placeholder, lineWidth: Self.lineWidth)
+                    Circle()
+                        .trim(from: 0, to: min(max(fraction, Self.minimumArc), 1))
+                        .stroke(Palette.accent, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut, value: fraction)
+                }
+                .padding(Self.lineWidth / 2)
+            default:
+                ProgressView()
+                    .tint(Palette.accent)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -398,10 +614,12 @@ struct PausedView: View {
             if needsCredits {
                 Link("Add credits", destination: AppEnvironment.billingURL)
                     .actionStyle(.primary)
+                    .accessibilityIdentifier("run.addCredits")
             }
             Button("Resume", action: onResume)
                 .actionStyle(needsCredits ? .secondary : .primary)
                 .disabled(waitsForNetwork)
+                .accessibilityIdentifier("run.resume")
             if waitsForNetwork {
                 ActionNote("Resumes by itself when you're back online.")
             }
@@ -412,6 +630,7 @@ struct PausedView: View {
             if case .quotaExceeded = paused.cause, showsPurchaseLinks {
                 Link("Open billing", destination: AppEnvironment.billingURL)
                     .actionStyle(.secondary)
+                    .accessibilityIdentifier("run.openBilling")
             }
         }
         .toolbar {
@@ -422,7 +641,9 @@ struct PausedView: View {
                     } label: {
                         Label("Discard capture", systemImage: "trash")
                     }
+                    .accessibilityIdentifier("run.discard")
                 }
+                .accessibilityIdentifier("run.more")
             }
         }
         .confirmationDialog("Discard this capture?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
@@ -432,7 +653,7 @@ struct PausedView: View {
         }
     }
 
-    /// The step that stopped. After a relaunch, Splat Capture doesn't know,
+    /// The step that stopped. After a relaunch, Splat3D Capture doesn't know,
     /// and resume works it out.
     private var stoppedAt: String {
         guard paused.sceneID != nil else {
@@ -479,10 +700,12 @@ struct FailedView: View {
             case .uploadAgain:
                 Button("Upload again", action: onUploadAgain)
                     .actionStyle(.primary)
+                    .accessibilityIdentifier("run.uploadAgain")
                 ActionNote("Sends the saved capture to a new scene and deletes this one. Nothing is charged until it launches.")
             case .processAgain:
                 Button("Process again", action: onProcessAgain)
                     .actionStyle(.primary)
+                    .accessibilityIdentifier("run.processAgain")
                 ActionNote("Creates a new scene from the saved capture, and charges it.")
             case .impossible:
                 EmptyView()
@@ -491,6 +714,7 @@ struct FailedView: View {
             if failed.retry == .impossible {
                 Button("Dismiss", action: onDiscard)
                     .actionStyle(.primary)
+                    .accessibilityIdentifier("run.dismiss")
                 // Say so, as Upload again does: the scene goes too.
                 if failed.leftoverScene == .delete {
                     ActionNote("Also deletes this scene, which was never launched or charged.")
@@ -500,6 +724,7 @@ struct FailedView: View {
                     confirmingDiscard = true
                 }
                 .actionStyle(.destructive)
+                .accessibilityIdentifier("run.discard")
             }
         }
         // As on Paused: the saved capture can't come back.
@@ -563,9 +788,11 @@ struct CompleteView: View {
                 Text("View in 3D")
             }
             .actionStyle(.primary)
+            .accessibilityIdentifier("run.viewIn3D")
 
             Button("Done", action: onDone)
                 .actionStyle(.secondary)
+                .accessibilityIdentifier("run.done")
             ActionNote("Done takes it off the start screen. It stays in Scenes.")
         }
         .toolbar {
@@ -579,13 +806,16 @@ struct CompleteView: View {
                             Link(destination: viewerURL) {
                                 Label("Open on splat-3d.com", systemImage: "safari")
                             }
+                            .accessibilityIdentifier("run.openWeb")
                         }
                         Button(role: .destructive) {
                             confirmingDelete = true
                         } label: {
                             Label("Delete scene", systemImage: "trash")
                         }
+                        .accessibilityIdentifier("run.delete")
                     }
+                    .accessibilityIdentifier("run.more")
                 }
             }
         }
@@ -622,13 +852,22 @@ struct RunScreen: View {
     @ObservedObject var connectivity: Connectivity
     /// The US storefront: links to buy credits may show.
     let showsPurchaseLinks: Bool
+    /// Scan something else: back to Home, and into the camera if it can.
+    let onScanAgain: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         switch run.state {
         case .running(let progress):
-            RunningView(progress: progress, thumbnail: run.thumbnail, isOnline: connectivity.isOnline)
+            RunningView(
+                title: run.title,
+                progress: progress,
+                preset: run.preset,
+                thumbnail: run.thumbnail,
+                isOnline: connectivity.isOnline,
+                onScanAgain: onScanAgain
+            )
         case .paused(let paused):
             PausedView(
                 paused: paused,
@@ -671,44 +910,100 @@ struct RunScreen: View {
     }
 }
 
-/// One capture on the start screen: thumbnail, title, and where it is.
+/// One capture on the start screen: thumbnail, title, where it is, and a
+/// ring or a symbol for its state.
 struct RunRow: View {
     @ObservedObject var run: CaptureRun
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private static let thumbnailSize: CGFloat = 56
+    private static let thumbnailSize: CGFloat = 52
     private static let thumbnailCorner: CGFloat = 12
+    private static let padding: CGFloat = 16
+    private static let spacing: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var indicatorSize: CGFloat = 30
+
+    /// Where a divider between rows starts: past the thumbnail.
+    static let textInset: CGFloat = padding + thumbnailSize + spacing
 
     var body: some View {
-        // At accessibility sizes the thumbnail goes above the text, as in
-        // Scenes.
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-            ThumbnailPlaceholder(style: .symbol)
-                .overlay {
-                    if let thumbnail = run.thumbnail {
-                        Image(uiImage: thumbnail)
-                            .resizable()
-                            .scaledToFill()
+        Group {
+            // At accessibility sizes the text goes under the thumbnail and
+            // the ring, and takes the row's width.
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        thumbnail
+                        Spacer()
+                        indicator
                     }
+                    text
                 }
-                .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
-                .clipShape(RoundedRectangle(cornerRadius: Self.thumbnailCorner, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(run.title)
-                    .font(.headline)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                StatusLabel(state: run.state.dot, text: run.state.summary)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: Self.spacing) {
+                    thumbnail
+                    text
+                    Spacer(minLength: 0)
+                    indicator
+                }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, Self.padding)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var thumbnail: some View {
+        ThumbnailPlaceholder(style: .symbol)
+            .overlay {
+                if let thumbnail = run.thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
+            .clipShape(RoundedRectangle(cornerRadius: Self.thumbnailCorner, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(run.title)
+                .font(.headline)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+            Text(run.state.summary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// A ring while it runs; a symbol once it paused, failed or is ready.
+    @ViewBuilder
+    private var indicator: some View {
+        Group {
+            switch run.state {
+            case .running:
+                ProgressRing(state: run.state.dot)
+            case .paused:
+                Image(systemName: "pause.circle.fill")
+                    .resizable()
+                    .foregroundStyle(.secondary)
+            case .failed:
+                Image(systemName: "exclamationmark.circle.fill")
+                    .resizable()
+                    .foregroundStyle(Palette.alarm)
+            case .complete:
+                Image(systemName: "checkmark.circle.fill")
+                    .resizable()
+                    .foregroundStyle(Palette.done)
+            }
+        }
+        .frame(width: indicatorSize, height: indicatorSize)
+        .accessibilityHidden(true)
     }
 }
 
@@ -738,16 +1033,20 @@ extension RunState {
         }
     }
 
-    /// Where the capture is, in a few words: "Uploading · 48 MB of 112 MB",
-    /// "Training · 42%", "Connection lost".
+    /// Where the capture is, in a few words: "Uploading · 48 of 112 MB",
+    /// "Training · 42% · about 9 min left", "Connection lost".
     var summary: String {
         switch self {
         case .running(let progress):
             return Self.summary(of: progress)
         case .paused(let paused):
+            // iOS stopped an upload the app was running in the background.
+            if paused.cause == .backgrounded, paused.phase == .upload {
+                return "Upload paused: open the app to finish"
+            }
             return paused.title
         case .failed(let failed):
-            return failed.title
+            return failed.wasRefunded ? "This scene didn't finish. Your credits were refunded." : failed.title
         case .complete:
             return "Ready"
         }
@@ -760,13 +1059,12 @@ extension RunState {
         case .uploading:
             return ["Uploading", progress.uploadBytes].compactMap { $0 }.joined(separator: " · ")
         case .launching:
-            return "Starting processing"
+            return "Starting"
         case .processing:
-            let stage = progress.status?.displayName ?? "Processing"
-            guard let percent = progress.percent else {
-                return stage
-            }
-            return "\(stage) · \(Int(percent))%"
+            // "Training", not "Training the splats": the row is short.
+            let stage = progress.status == .training ? "Training" : progress.status?.displayName ?? "Processing"
+            let percent = progress.percent.map { "\(Int($0))%" }
+            return [stage, percent, progress.timeLeft].compactMap { $0 }.joined(separator: " · ")
         }
     }
 }
@@ -781,13 +1079,34 @@ extension RunProgress {
         return Double(bytesSent) / Double(total)
     }
 
-    /// "48 MB of 112 MB", or what was sent while the size is unknown;
-    /// `nil` before anything is.
+    /// "48 of 112 MB", "800 KB of 112 MB", or what was sent while the size
+    /// is unknown; `nil` before anything is.
     var uploadBytes: String? {
         let sent = bytesSent.formatted(.byteCount(style: .file))
         guard let total = bytesTotal else {
             return bytesSent > 0 ? sent : nil
         }
-        return "\(sent) of \(total.formatted(.byteCount(style: .file)))"
+        let whole = total.formatted(.byteCount(style: .file))
+
+        // The unit once, when both are in it.
+        let sentParts = sent.split(whereSeparator: \.isWhitespace)
+        let wholeParts = whole.split(whereSeparator: \.isWhitespace)
+        if sentParts.count == 2, wholeParts.count == 2, sentParts[1] == wholeParts[1] {
+            return "\(sentParts[0]) of \(whole)"
+        }
+        return "\(sent) of \(whole)"
+    }
+
+    /// "about 9 min left", "less than a minute left", from the API's
+    /// estimate; `nil` without one.
+    var timeLeft: String? {
+        guard let eta, eta > 0 else {
+            return nil
+        }
+        let minute: TimeInterval = 60
+        guard eta >= minute else {
+            return "less than a minute left"
+        }
+        return "about \(Int((eta / minute).rounded(.up))) min left"
     }
 }

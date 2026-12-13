@@ -76,7 +76,7 @@ enum Import360 {
             }
             return .photos(urls)
         default:
-            throw ImportRefusal(title: "Splat Capture can't upload this file", detail: whatToPick)
+            throw ImportRefusal(title: "Splat3D Capture can't upload this file", detail: whatToPick)
         }
     }
 

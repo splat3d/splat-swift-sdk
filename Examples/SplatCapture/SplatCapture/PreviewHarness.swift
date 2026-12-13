@@ -12,6 +12,14 @@ import Splat3D
 // Paused and failed states come from RunOutcome reading a made-up SDK error,
 // so they show exactly the copy a real error would. Nothing here has an API
 // client: no state reaches the API, and Release builds don't contain it.
+//
+// The pictures are public Splat3D scenes' thumbnails with no people in
+// them: Saint Patrick's Cathedral (WelcomeScene, which the app ships) and
+// Golden Gate Park Flowers (PreviewFlowers, a development asset that
+// archives leave out). The camera and the viewer show the cathedral, since
+// the Simulator draws neither. Dark mode is the Simulator's own setting
+// (xcrun simctl ui <device> appearance dark); the preset is
+// -scenePreset standard.
 
 struct PreviewHarness: View {
 
@@ -21,20 +29,22 @@ struct PreviewHarness: View {
     }
 
     /// Every state, in screenshot order. A state ending in
-    /// `-accessibility` is the same state at the largest text size (a
+    /// `-accessibility` is the same state at accessibility size 3 (AX3; a
     /// message that scrolls starts at its middle; a list, at its top); one
     /// ending in `-bright` has a bright room behind the overlays instead of
-    /// black, the hard case for glass. `viewer-info` opens the info sheet
-    /// on a scene with every detail, and `viewer-info-legacy` on one from an
-    /// API before 1.5.0; `viewer-info-full` is the sheet's whole list.
+    /// the picture, the hard case for glass. `viewer-info` opens the info
+    /// sheet on a scene with every detail, and `viewer-info-legacy` on one
+    /// from an API before 1.5.0; `viewer-info-full` is the sheet's whole
+    /// list. `viewer-share` opens the share sheet on a link-only scene.
     static let states = [
-        "signin", "signin-notice", "signin-no-lidar",
-        "home", "home-first-run", "home-no-lidar", "home-camera-off", "home-deleted",
+        "signin", "signin-notice", "signin-no-lidar", "signin-accessibility",
+        "home", "home-empty", "home-first-run", "home-no-lidar", "home-camera-off", "home-deleted",
         "home-low-credits", "home-monthly-limit", "home-queue-full", "account", "account-run-active",
         "home-captures", "home-accessibility", "home-captures-accessibility",
-        "scanning", "scanning-limited", "scanning-bright",
+        "scanning", "scanning-fast", "scanning-done", "scanning-limited", "scanning-bright",
+        "scanning-fast-accessibility",
         "saving", "uploading", "launching", "processing", "processing-unknown", "processing-offline",
-        "processing-accessibility",
+        "processing-accessibility", "uploading-accessibility",
         "paused-connection", "paused-background", "paused-app-closed", "paused-not-created",
         "paused-credits", "paused-queue", "paused-quota", "paused-timeout",
         "failed-processing", "failed-upload-lost", "failed-cancelled", "failed-unusable",
@@ -42,6 +52,7 @@ struct PreviewHarness: View {
         "scenes", "scenes-empty", "scenes-error",
         "viewer-downloading", "viewer-undrawable", "viewer-no-spz", "viewer-orbit", "viewer-look",
         "viewer-orbit-accessibility", "viewer-orbit-bright",
+        "viewer-share", "viewer-share-private", "viewer-share-accessibility",
         "viewer-info", "viewer-info-legacy", "viewer-info-full",
         "viewer-info-accessibility", "viewer-info-full-accessibility",
     ]
@@ -56,13 +67,15 @@ struct PreviewHarness: View {
             // A message that scrolls starts at its middle. Lists ignore the
             // anchor and start at the top.
             screen(String(state.dropLast(Self.accessibilitySuffix.count)))
-                .dynamicTypeSize(.accessibility5)
+                .dynamicTypeSize(.accessibility3)
                 .defaultScrollAnchor(.center)
+                .environment(\.previewBackdrop, .picture)
         } else if state.hasSuffix(Self.brightSuffix) {
             screen(String(state.dropLast(Self.brightSuffix.count)))
                 .environment(\.previewBackdrop, .brightRoom)
         } else {
             screen(state)
+                .environment(\.previewBackdrop, .picture)
         }
     }
 
@@ -79,7 +92,7 @@ struct PreviewHarness: View {
             AccountView(session: Self.session(state), runIsActive: state == "account-run-active")
         case let state where state.hasPrefix("scenes"):
             NavigationStack {
-                RecentScenesView(previewing: RecentScenesModel(previewing: Self.scenesState(state)))
+                RecentScenesView(model: RecentScenesModel(previewing: Self.scenesState(state), pictures: Self.pictures))
             }
         case "viewer-info-full":
             // The list alone, at full height, as the sheet's large detent
@@ -88,10 +101,10 @@ struct PreviewHarness: View {
         case let state where state.hasPrefix("viewer"):
             NavigationStack {
                 SceneViewerScreen(
-                    scene: state == "viewer-info-legacy" ? Self.legacyScene : Self.scene,
+                    scene: Self.viewerScene(state),
                     previewing: Self.viewerModel(state),
                     mode: state == "viewer-look" ? .look : .orbit,
-                    presenting: state.hasPrefix("viewer-info") ? .info : nil
+                    presenting: Self.viewerSheet(state)
                 )
             }
         default:
@@ -100,17 +113,29 @@ struct PreviewHarness: View {
             let session = Self.session(state)
             if let run = Self.run(state) {
                 NavigationStack {
-                    RunScreen(model: .preview(runs: [run]), run: run, connectivity: connectivity, showsPurchaseLinks: session.showsPurchaseLinks)
+                    RunScreen(
+                        model: .preview(runs: [run]),
+                        run: run,
+                        connectivity: connectivity,
+                        showsPurchaseLinks: session.showsPurchaseLinks,
+                        onScanAgain: {}
+                    )
                 }
             } else {
-                CaptureRoot(model: Self.model(state), connectivity: connectivity, session: session, credentials: nil)
+                CaptureRoot(
+                    model: Self.model(state),
+                    scenes: RecentScenesModel(previewing: Self.homeScenes(state), pictures: Self.pictures),
+                    connectivity: connectivity,
+                    session: session,
+                    credentials: nil
+                )
             }
         }
     }
 
     // MARK: Made-up data
 
-    private static let sceneID = "a1b2c3d4e5f6"
+    private static let sceneID = "c576cc1255a3"
     private static let hour: TimeInterval = 60 * 60
     /// Relative to now, so ages read the same on any day.
     private static let created = Date().addingTimeInterval(-3 * hour)
@@ -118,12 +143,27 @@ struct PreviewHarness: View {
     private static let minute: TimeInterval = 60
     private static let launched = created.addingTimeInterval(minute)
 
+    /// Public scenes' thumbnails with nobody in them.
+    private static let cathedral = UIImage(named: "WelcomeScene")
+    private static let flowers = UIImage(named: "PreviewFlowers")
+    private static let flowersID = "83b6a0f93ce9"
+
+    /// Home's and Scenes' pictures, by scene ID.
+    private static var pictures: [String: UIImage] {
+        var pictures: [String: UIImage] = [:]
+        pictures[sceneID] = cathedral
+        pictures[flowersID] = flowers
+        return pictures
+    }
+
     /// A Standard scene with every detail API 1.5.0 sends: 4 min 36 s of
-    /// training in a 9 min 46 s run.
+    /// training in a 9 min 46 s run. Shared by link.
     private static let scene = SplatScene(
         id: sceneID,
-        title: "Desk, morning light",
+        title: "Saint Patrick’s Cathedral",
         status: .complete,
+        isPublic: true,
+        visibility: .link,
         numGaussians: 1_940_000,
         viewerURL: URL(string: "https://splat-3d.com/tour/\(sceneID)"),
         createdAt: created,
@@ -136,6 +176,31 @@ struct PreviewHarness: View {
         psnrHoldout: 24.31,
         ssimHoldout: 0.812,
         ssim: 0.874
+    )
+
+    /// A public scene, second on Home.
+    private static let flowerScene = SplatScene(
+        id: flowersID,
+        title: "Golden Gate Park Flowers",
+        status: .complete,
+        isPublic: true,
+        visibility: .public,
+        numGaussians: 3_300_000,
+        viewerURL: URL(string: "https://splat-3d.com/tour/\(flowersID)"),
+        createdAt: created.addingTimeInterval(-26 * hour),
+        preset: .quality
+    )
+
+    /// The scene, kept to its owner.
+    private static let privateScene = SplatScene(
+        id: sceneID,
+        title: scene.title,
+        status: .complete,
+        visibility: .private,
+        numGaussians: scene.numGaussians,
+        viewerURL: scene.viewerURL,
+        createdAt: created,
+        preset: .standard
     )
 
     /// The same scene as SDKs before the scene details decoded it, from an
@@ -180,25 +245,47 @@ struct PreviewHarness: View {
             let model = CaptureModel.preview()
             model.notice = HomeNotice(title: "Scene deleted", detail: "\(scene.displayTitle) and its files are gone.", isError: false)
             return model
+        case "home":
+            // As the mock: one upload, one training.
+            return .preview(runs: [
+                .preview(.running(uploading), title: runTitle(minutesAgo: 0)),
+                .preview(.running(processing), title: runTitle(minutesAgo: 43), thumbnail: flowers),
+            ])
         case "home-captures":
             // One capture in each state, newest first.
             return .preview(runs: [
-                .preview(.running(uploading), title: "Kitchen counter"),
-                .preview(.running(processing), title: "Desk, morning light"),
-                .preview(queueFull, title: "Stairwell"),
-                .preview(outcome(SplatError.processingFailed("")), title: "Bike"),
-                .preview(.complete(scene), title: "Plant"),
+                .preview(.running(uploading), title: runTitle(minutesAgo: 0)),
+                .preview(backgroundedUpload, title: runTitle(minutesAgo: 12)),
+                .preview(.running(processing), title: runTitle(minutesAgo: 43), thumbnail: flowers),
+                .preview(queueFull, title: runTitle(minutesAgo: 70)),
+                .preview(outcome(SplatError.processingFailed("")), title: runTitle(minutesAgo: 95)),
+                .preview(.complete(scene), title: scene.displayTitle, thumbnail: cathedral),
             ])
         case "scanning":
-            return .preview(.init(scanning: (poses: 126, frames: 1_260, elapsed: 42, tracking: TrackingStatus(text: "Tracking well", dot: .done))))
+            return .preview(.init(scanning: (poses: 126, frames: 1_260, elapsed: 18, tracking: TrackingStatus(text: "Tracking well", quality: .good))))
+        case "scanning-fast":
+            return .preview(.init(scanning: (poses: 96, frames: 960, elapsed: 14, tracking: TrackingStatus(text: "Moving fast", quality: .limited, isTooFast: true))))
+        case "scanning-done":
+            // Past the minimum: the ring is full.
+            return .preview(.init(scanning: (poses: 412, frames: 4_120, elapsed: 47, tracking: TrackingStatus(text: "Tracking well", quality: .good))))
         case "scanning-limited":
-            return .preview(.init(scanning: (poses: 31, frames: 310, elapsed: 11, tracking: TrackingStatus(text: "Slow down", dot: .waiting))))
+            return .preview(.init(scanning: (poses: 31, frames: 310, elapsed: 11, tracking: TrackingStatus(text: "Not enough detail", quality: .limited))))
         default:
             return .preview()
         }
     }
 
-    private static let processing = RunProgress(step: .processing, sceneID: sceneID, status: .training, percent: 42)
+    /// A capture's title as the app makes it, from when it was taken.
+    private static func runTitle(minutesAgo: Double) -> String {
+        "Capture " + Date().addingTimeInterval(-minutesAgo * minute).formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
+    /// iOS stopped the upload the app was running in the background.
+    private static var backgroundedUpload: RunState {
+        outcome(interruption(.upload, CancellationError()), cancelledBy: .backgroundTimeExpiry)
+    }
+
+    private static let processing = RunProgress(step: .processing, sceneID: sceneID, status: .training, percent: 42, eta: 9 * minute, bytesSent: 112 * megabyte, bytesTotal: 112 * megabyte)
     private static let uploading = RunProgress(step: .uploading, sceneID: sceneID, bytesSent: 48 * megabyte, bytesTotal: 112 * megabyte)
     private static var queueFull: RunState {
         let queue = refusal(429, "queue_full", "You have 1 scene processing, and your plan allows 1 at once. Try again when one finishes.")
@@ -213,8 +300,12 @@ struct PreviewHarness: View {
             let run = CaptureRun.preview(.complete(scene))
             run.deleteError = "The Internet connection appears to be offline."
             return run
+        case "processing", "processing-offline":
+            return CaptureRun.preview(.running(processing), title: runTitle(minutesAgo: 43), preset: .standard, thumbnail: flowers)
+        case "complete":
+            return CaptureRun.preview(.complete(scene), title: scene.displayTitle, preset: .standard, thumbnail: cathedral)
         default:
-            return runState(state).map { CaptureRun.preview($0) }
+            return runState(state).map { CaptureRun.preview($0, title: runTitle(minutesAgo: 0), preset: .standard) }
         }
     }
 
@@ -270,12 +361,13 @@ struct PreviewHarness: View {
     private static let account = Account(
         email: "demo@example.com",
         plan: "creator",
-        creditBalance: 120,
+        creditBalance: 80,
+        // The prices in packages/core's tier table.
         presets: [
             PresetCost(preset: .fast, credits: 10),
-            PresetCost(preset: .standard, credits: 30),
-            PresetCost(preset: .quality, credits: 60),
-            PresetCost(preset: .ultra, credits: 120),
+            PresetCost(preset: .standard, credits: 20),
+            PresetCost(preset: .quality, credits: 40),
+            PresetCost(preset: .ultra, credits: 70),
         ],
         running: 0,
         maxRunning: 2
@@ -335,13 +427,42 @@ struct PreviewHarness: View {
         }
     }
 
+    /// Home's scenes: none in `home-empty`.
+    private static func homeScenes(_ state: String) -> RecentScenesModel.State {
+        guard state != "home-empty" else {
+            return .loaded([])
+        }
+        return .loaded([scene, flowerScene])
+    }
+
+    private static func viewerScene(_ state: String) -> SplatScene {
+        switch state {
+        case "viewer-info-legacy":
+            return legacyScene
+        case "viewer-share-private":
+            return privateScene
+        default:
+            return scene
+        }
+    }
+
+    private static func viewerSheet(_ state: String) -> ViewerSheet? {
+        if state.hasPrefix("viewer-info") {
+            return .info
+        }
+        if state.hasPrefix("viewer-share") {
+            return .share
+        }
+        return nil
+    }
+
     private static func viewerModel(_ state: String) -> SceneViewerModel {
         switch state {
         case "viewer-downloading":
             return SceneViewerModel(previewing: .downloading(received: 12 * megabyte, expected: 41 * megabyte))
         case "viewer-no-spz":
             return SceneViewerModel(previewing: .failed(ViewerFailure(SplatError.notFound(refusal(404, "not_found", "No SPZ file available for this scene.")))))
-        case "viewer-orbit", "viewer-look", "viewer-info", "viewer-info-legacy":
+        case "viewer-orbit", "viewer-look", "viewer-info", "viewer-info-legacy", "viewer-share", "viewer-share-private":
             // The controls, over a world with no file: the Simulator can't
             // draw one anyway.
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("preview.spz")
@@ -361,6 +482,23 @@ enum PreviewBackdrop {
     /// A white wall with a window, the light picture glass must stay
     /// legible over.
     case brightRoom
+    /// A scene's picture, standing in for the camera and the splats.
+    case picture
+}
+
+/// The cathedral, filling the screen, where the camera or the scene would be.
+struct PreviewPicture: View {
+    var body: some View {
+        Color.black
+            .overlay {
+                Image("WelcomeScene")
+                    .resizable()
+                    .scaledToFill()
+            }
+            .clipped()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
 }
 
 extension EnvironmentValues {

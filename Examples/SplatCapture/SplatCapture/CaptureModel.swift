@@ -78,6 +78,8 @@ struct RunProgress: Equatable {
     var sceneID: String?
     var status: SceneStatus?
     var percent: Double?
+    /// Seconds of processing left, as the API last estimated them.
+    var eta: TimeInterval?
     var bytesSent: Int64 = 0
     var bytesTotal: Int64?
 }
@@ -149,6 +151,15 @@ struct FailedRun: Codable, Equatable {
     let sceneID: String?
     let retry: Retry
     var leftoverScene = LeftoverScene.keep
+
+    /// The charges of a scene the pipeline couldn't build, which the API
+    /// refunds.
+    static let refunded = "The scene's credits are refunded."
+
+    /// Processing was charged, then refunded.
+    var wasRefunded: Bool {
+        charges == Self.refunded
+    }
 }
 
 /// A dismissible message on the start screen.
@@ -159,10 +170,22 @@ struct HomeNotice: Equatable {
     var isError = true
 }
 
-/// ARKit's tracking quality, as a dot and text.
+/// ARKit's tracking quality, as a colored dot and text.
 struct TrackingStatus: Equatable {
+
+    enum Quality: Equatable {
+        /// Green.
+        case good
+        /// Yellow: starting, too fast, too little detail.
+        case limited
+        /// Red.
+        case lost
+    }
+
     let text: String
-    let dot: DotState
+    let quality: Quality
+    /// ARKit reports excessive motion: the scan screen says Slow down.
+    var isTooFast = false
 }
 
 // MARK: - Capture length
@@ -614,28 +637,29 @@ final class CaptureModel: ObservableObject {
     private func status(of state: ARCamera.TrackingState) -> TrackingStatus {
         switch state {
         case .normal:
-            return TrackingStatus(text: "Tracking well", dot: .done)
+            return TrackingStatus(text: "Tracking well", quality: .good)
         case .notAvailable:
-            return TrackingStatus(text: "Tracking lost", dot: .failed)
+            return TrackingStatus(text: "Tracking lost", quality: .lost)
         case .limited(let reason):
             switch reason {
             case .initializing:
-                return TrackingStatus(text: "Starting up…", dot: .waiting)
+                return TrackingStatus(text: "Starting up…", quality: .limited)
             case .excessiveMotion:
                 haptics.impactOccurred(intensity: 0.8)
-                return TrackingStatus(text: "Slow down", dot: .waiting)
+                return TrackingStatus(text: "Moving fast", quality: .limited, isTooFast: true)
             case .insufficientFeatures:
-                return TrackingStatus(text: "Needs more detail", dot: .waiting)
+                return TrackingStatus(text: "Needs more detail", quality: .limited)
             case .relocalizing:
-                return TrackingStatus(text: "Relocalizing…", dot: .waiting)
+                return TrackingStatus(text: "Relocalizing…", quality: .limited)
             @unknown default:
-                return TrackingStatus(text: "Limited tracking", dot: .waiting)
+                return TrackingStatus(text: "Limited tracking", quality: .limited)
             }
         }
     }
 
+    /// "Capture Dec 5 at 3:41 PM", in English: one line on Home.
     private static func title(for date: Date) -> String {
-        "Capture " + date.formatted(date: .abbreviated, time: .shortened)
+        "Capture " + date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 }
 
@@ -650,8 +674,9 @@ final class CaptureRun: ObservableObject, Identifiable {
     /// The capture's folder name.
     let id: String
     let title: String
-    /// The preset and the source, as analytics reports the scene.
-    private let preset: ScenePreset
+    /// The preset, which the capture's screen shows and analytics reports.
+    let preset: ScenePreset
+    /// The source, as analytics reports the scene.
     private let source: SceneSource
 
     @Published private(set) var state: RunState
@@ -685,6 +710,8 @@ final class CaptureRun: ObservableObject, Identifiable {
     private var isLoadingThumbnail = false
     /// The status the last thumbnail attempt was made at.
     private var thumbnailTriedAt: SceneStatus?
+    /// When the time left was last asked for.
+    private var estimateAskedAt: Date?
 
     /// The run's scene, from the moment the API created it.
     private var sceneID: String?
@@ -693,6 +720,9 @@ final class CaptureRun: ObservableObject, Identifiable {
     private var canceller = RunOutcome.Canceller.app
 
     private static let uploadPollInterval: Duration = .milliseconds(250)
+    /// How often a processing run asks for its time left: the SDK's progress
+    /// callback carries only the status and percent.
+    private static let estimateInterval: TimeInterval = 30
     /// createAndProcess reports .uploading at 0% before the upload and 100% after.
     private static let uploadStarted: Double = 0
     private static let uploadFinished: Double = 100
@@ -965,6 +995,7 @@ final class CaptureRun: ObservableObject, Identifiable {
         canceller = .app
         thumbnail = nil
         thumbnailTriedAt = nil
+        estimateAskedAt = nil
         state = .running(progress)
         beginBackgroundTime()
         watchUpload()
@@ -1016,6 +1047,32 @@ final class CaptureRun: ObservableObject, Identifiable {
             Telemetry.shared.record(.sceneLaunched(preset: preset.rawValue, source: source))
         }
         loadThumbnail(after: status)
+        refreshEstimate()
+    }
+
+    /// Ask for the scene's time left, at most every estimateInterval while
+    /// it processes. A failed ask leaves the last estimate.
+    private func refreshEstimate() {
+        guard isProcessing, let client, let sceneID else {
+            return
+        }
+        if let asked = estimateAskedAt, Date().timeIntervalSince(asked) < Self.estimateInterval {
+            return
+        }
+        estimateAskedAt = Date()
+        let generation = runGeneration
+        Task { [weak self] in
+            // MARK: - Splat3D Integration: Time left
+            // getScene reads estimatedTimeRemaining (eta_seconds).
+            guard let scene = try? await client.getScene(id: sceneID) else {
+                return
+            }
+            // Only for the run that asked, still processing the same scene.
+            guard let self, self.runGeneration == generation, self.sceneID == sceneID else {
+                return
+            }
+            self.updateProgress { $0.eta = scene.estimatedTimeRemaining }
+        }
     }
 
     private func updateProgress(_ change: (inout RunProgress) -> Void) {
@@ -1220,7 +1277,7 @@ final class CaptureRun: ObservableObject, Identifiable {
     private static func captureUnreadable(sceneID: String?) -> FailedRun {
         FailedRun(
             title: "The saved capture can't be read",
-            detail: "Without it Splat Capture can't rebuild the launch exactly. A scene that was launched keeps processing, and shows in Scenes.",
+            detail: "Without it Splat3D Capture can't rebuild the launch exactly. A scene that was launched keeps processing, and shows in Scenes.",
             charges: nil,
             sceneID: sceneID,
             retry: .impossible
@@ -1330,7 +1387,7 @@ enum RunOutcome {
             return FailedRun(
                 title: "Processing failed",
                 detail: reason.isEmpty ? "The pipeline couldn't build this scene." : reason,
-                charges: "The scene's credits are refunded.",
+                charges: FailedRun.refunded,
                 sceneID: sceneID,
                 retry: .processAgain
             )
@@ -1468,11 +1525,11 @@ extension PausedRun {
     func detail(_ links: PurchaseLinks) -> String {
         switch cause {
         case .connection:
-            return "The network dropped before Splat Capture heard back."
+            return "The network dropped before Splat3D Capture heard back."
         case .backgrounded:
-            return "iOS paused Splat Capture soon after you left it. It picks up when you come back, or tap Resume."
+            return "iOS paused Splat3D Capture soon after you left it. It picks up when you come back, or tap Resume."
         case .appClosed:
-            return "Splat Capture closed while this capture was on its way. Resume picks up where it stopped."
+            return "Splat3D Capture closed while this capture was on its way. Resume picks up where it stopped."
         case .insufficientCredits:
             return links == .shown
                 ? "Not enough credits. Add credits, then Resume."
@@ -1486,7 +1543,7 @@ extension PausedRun {
         case .keyRejected:
             return AppAuth.signedOutNotice
         case .timedOut:
-            return "Splat Capture stopped waiting, but the job may still finish. Resume keeps watching."
+            return "Splat3D Capture stopped waiting, but the job may still finish. Resume keeps watching."
         case .other(let message):
             return message
         }
@@ -1625,10 +1682,17 @@ extension CaptureModel {
 
 extension CaptureRun {
     /// A run in a fixed state, for PreviewHarness, with no client.
-    static func preview(_ state: RunState, title: String = "Capture Dec 5, 2026 at 3:41 PM") -> CaptureRun {
+    static func preview(
+        _ state: RunState,
+        title: String = "Capture Dec 5 at 3:41 PM",
+        preset: ScenePreset = .fast,
+        thumbnail: UIImage? = nil
+    ) -> CaptureRun {
         let store = CaptureLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent("PreviewCaptures")).newStore()
-        let run = CaptureStore.Run(sceneID: nil, preset: .fast, title: title, createdAt: Date())
-        return CaptureRun(client: nil, session: nil, transfers: TransferWatcher(), store: store, run: run, state: state)
+        let run = CaptureStore.Run(sceneID: nil, preset: preset, title: title, createdAt: Date())
+        let preview = CaptureRun(client: nil, session: nil, transfers: TransferWatcher(), store: store, run: run, state: state)
+        preview.thumbnail = thumbnail
+        return preview
     }
 }
 #endif

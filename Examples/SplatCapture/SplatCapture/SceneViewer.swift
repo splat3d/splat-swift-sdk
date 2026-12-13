@@ -16,17 +16,21 @@ import SplatKit
 enum ViewerSheet: Identifiable {
     /// The scene's details: SceneInfoSheet.
     case info
+    /// Who can open it, and its link: ShareSheet.
+    case share
 
     var id: Self { self }
 }
 
-/// Downloads a scene's SPZ and shows it with SplatKit. Info, in the
-/// navigation bar, opens the scene's details.
+/// Downloads a scene's SPZ and shows it with SplatKit. Share and Info, in
+/// the navigation bar, open the share sheet and the scene's details; the
+/// tools float at the foot: Orbit, Look, Flip, Reset.
 struct SceneViewerScreen: View {
 
     let scene: SplatScene
 
     @StateObject private var model: SceneViewerModel
+    @StateObject private var share: SceneShareModel
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if DEBUG
@@ -42,15 +46,22 @@ struct SceneViewerScreen: View {
     /// Scene units per second while a move arrow is held.
     private static let walkingSpeed: Float = 0.6
 
-    init(scene: SplatScene, credentials: AccountSession.APICredentials?, onKeyRejected: @escaping @MainActor () -> Void) {
+    init(
+        scene: SplatScene,
+        credentials: AccountSession.APICredentials?,
+        onKeyRejected: @escaping @MainActor () -> Void,
+        onSceneChanged: @escaping @MainActor (SplatScene) -> Void
+    ) {
         self.scene = scene
         _model = StateObject(wrappedValue: SceneViewerModel(sceneID: scene.id, credentials: credentials, onKeyRejected: onKeyRejected))
+        _share = StateObject(wrappedValue: SceneShareModel(scene: scene, credentials: credentials, onKeyRejected: onKeyRejected, onChanged: onSceneChanged))
     }
 
     #if DEBUG
     init(scene: SplatScene, previewing model: SceneViewerModel, mode: NavigationMode = .orbit, presenting sheet: ViewerSheet? = nil) {
         self.scene = scene
         _model = StateObject(wrappedValue: model)
+        _share = StateObject(wrappedValue: SceneShareModel(previewing: scene))
         _mode = State(initialValue: mode)
         _sheet = State(initialValue: sheet)
     }
@@ -73,16 +84,23 @@ struct SceneViewerScreen: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // In every phase: the details don't need the downloaded model.
-            ToolbarItem(placement: .topBarTrailing) {
+            // In every phase: sharing and the details don't need the
+            // downloaded model.
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if share.link != nil {
+                    Button {
+                        sheet = .share
+                    } label: {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("viewer.share")
+                }
                 Button {
                     sheet = .info
                 } label: {
                     Label("Scene info", systemImage: ToolbarSymbol.named("info"))
                 }
-            }
-            if showsControls {
-                controls
+                .accessibilityIdentifier("viewer.info")
             }
         }
         .darkBars()
@@ -92,8 +110,18 @@ struct SceneViewerScreen: View {
         // Outside the dark override: the sheet is content, in the system's
         // appearance. It marks SPZ as Viewing only once the scene is on
         // screen: it also opens while downloading, failed or undrawable.
-        .sheet(item: $sheet) { _ in
-            SceneInfoSheet(scene: scene, viewing: showsControls ? SceneViewerModel.format : nil)
+        .sheet(item: $sheet) { shown in
+            // The screen's text size, which a preview sets on the screen
+            // alone; a presentation doesn't inherit it.
+            Group {
+                switch shown {
+                case .info:
+                    SceneInfoSheet(scene: scene, viewing: showsControls ? SceneViewerModel.format : nil)
+                case .share:
+                    ShareSheet(model: share)
+                }
+            }
+            .dynamicTypeSize(dynamicTypeSize)
         }
         .task {
             Telemetry.shared.record(.viewedIn3D)
@@ -190,8 +218,13 @@ struct SceneViewerScreen: View {
         .ignoresSafeArea()
         #if DEBUG
         .overlay {
-            if previewBackdrop == .brightRoom {
+            switch previewBackdrop {
+            case .brightRoom:
                 BrightRoom()
+            case .picture:
+                PreviewPicture()
+            case .black:
+                EmptyView()
             }
         }
         #endif
@@ -206,64 +239,36 @@ struct SceneViewerScreen: View {
             #endif
         }
         .overlay(alignment: .bottom) {
-            if model.worldReady, mode == .look {
-                moveArrows
+            if showsControls {
+                VStack(spacing: 16) {
+                    if mode == .look {
+                        moveArrows
+                    }
+                    // Capped here, not inside: its scaled width reads the
+                    // size where it is placed.
+                    ViewerTools(mode: modeSelection, flipped: $userFlipped) {
+                        resetCount += 1
+                    }
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                }
+                .padding(.horizontal, Theme.margin)
+                .padding(.bottom, 8)
             }
         }
     }
 
     // MARK: Controls
 
-    /// The mode, Flip and Reset, in the toolbar, which the system draws: in
-    /// glass on iOS 26, grouped, over the scene.
-    @ToolbarContentBuilder
-    private var controls: some ToolbarContent {
-        ToolbarItemGroup(placement: .bottomBar) {
-            modePicker
-            Spacer()
-            // Lit only once the user flips the scene.
-            Toggle(isOn: $userFlipped) {
-                Label("Flip", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down")
-            }
-            .toggleStyle(.button)
-            Button {
-                resetCount += 1
-            } label: {
-                Label("Reset", systemImage: "scope")
-            }
-        }
-    }
-
-    /// Orbit or Look: segments, or at accessibility sizes, where segments
-    /// truncate, a menu.
-    @ViewBuilder
-    private var modePicker: some View {
-        let picker = Picker("Navigation", selection: modeSelection) {
-            ForEach(NavigationMode.allCases) { mode in
-                Text(mode.rawValue.capitalized)
-                    .tag(mode)
-            }
-        }
-        if dynamicTypeSize.isAccessibilitySize {
-            picker
-                .pickerStyle(.menu)
-                .fixedSize()
-        } else {
-            picker
-                .pickerStyle(.segmented)
-                .fixedSize()
-        }
-    }
-
-    /// The move arrows in Look mode, glass over the scene, above the toolbar.
+    /// The move arrows in Look mode, glass over the scene, above the tools.
     private var moveArrows: some View {
         GlassGroup(spacing: Self.arrowSpacing) {
             HStack(spacing: Self.arrowSpacing) {
                 holdToMove(symbol: "arrow.up", label: "Move forward", speed: Self.walkingSpeed)
+                    .accessibilityIdentifier("viewer.forward")
                 holdToMove(symbol: "arrow.down", label: "Move back", speed: -Self.walkingSpeed)
+                    .accessibilityIdentifier("viewer.back")
             }
         }
-        .padding()
     }
 
     private static let arrowSpacing: CGFloat = 24
@@ -290,6 +295,79 @@ struct SceneViewerScreen: View {
             walkSpeed = held ? speed : 0
         })
         .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Tools
+
+/// Orbit, Look, Flip and Reset, each a symbol over its name, on glass at the
+/// viewer's foot. The mode in use, and Flip once on, sit on a white pill.
+/// Like a tab bar, it grows only to xxxLarge, where the four still fit
+/// across; past that, a long press shows the tool large (the Large Content
+/// Viewer), and VoiceOver reads each name.
+private struct ViewerTools: View {
+    @Binding var mode: NavigationMode
+    @Binding var flipped: Bool
+    let onReset: () -> Void
+
+    @ScaledMetric(relativeTo: .caption) private var toolWidth: CGFloat = 68
+
+    /// On the white pill: the light theme's accent, which reads on white.
+    private static let selectedColor = Color(uiColor: Palette.UI.accent.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)))
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(NavigationMode.allCases) { option in
+                tool(option.rawValue.capitalized, symbol: option.symbol, id: option.rawValue, isOn: mode == option) {
+                    mode = option
+                }
+            }
+            tool("Flip", symbol: "arrow.up.arrow.down", id: "flip", isOn: flipped) {
+                flipped.toggle()
+            }
+            tool("Reset", symbol: "scope", id: "reset", isOn: false, action: onReset)
+        }
+        .padding(6)
+        .glassSurface(in: Capsule())
+    }
+
+    private func tool(_ title: String, symbol: String, id: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isOn ? Self.selectedColor : .primary)
+            .frame(minWidth: toolWidth, minHeight: 48)
+            .padding(.vertical, 4)
+            .background {
+                if isOn {
+                    Capsule().fill(.white)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer {
+            Label(title, systemImage: symbol)
+        }
+        .accessibilityIdentifier("viewer.\(id)")
+    }
+}
+
+private extension NavigationMode {
+    var symbol: String {
+        switch self {
+        case .orbit:
+            return "rotate.3d"
+        case .look:
+            return "eye"
+        }
     }
 }
 

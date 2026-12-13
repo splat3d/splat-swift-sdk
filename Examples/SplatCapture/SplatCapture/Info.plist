@@ -9,7 +9,7 @@
 	<key>SplatSentryDSN</key>
 	<string>$(SENTRY_DSN)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Splat Capture records video of the space you scan and uploads it to Splat3D, which builds your 3D scene from it.</string>
+	<string>Splat3D Capture records video of the space you scan and uploads it to Splat3D, which builds your 3D scene from it.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>SplatCapture needs motion data to track camera poses for 3D reconstruction.</string>
 	<key>CFBundleDocumentTypes</key>
@@ -65,11 +65,6 @@
 				</array>
 			</dict>
 		</dict>
-	</array>
-	<key>UIAppFonts</key>
-	<array>
-		<string>HankenGrotesk-Variable.ttf</string>
-		<string>MartianMono-Variable.ttf</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>

@@ -22,12 +22,10 @@
 		A1000028229F0001 /* RunViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000029229F0001 /* RunViews.swift */; };
 		A100002A229F0001 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100002B229F0001 /* Theme.swift */; };
 		A100002C229F0001 /* PreviewHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100002D229F0001 /* PreviewHarness.swift */; };
-		A100002E229F0001 /* HankenGrotesk-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A100002F229F0001 /* HankenGrotesk-Variable.ttf */; };
-		A1000030229F0001 /* MartianMono-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A1000031229F0001 /* MartianMono-Variable.ttf */; };
-		A1000032229F0001 /* OFL-HankenGrotesk.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1000033229F0001 /* OFL-HankenGrotesk.txt */; };
-		A1000034229F0001 /* OFL-MartianMono.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1000035229F0001 /* OFL-MartianMono.txt */; };
 		A1000041229F0001 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000040229F0001 /* AppEnvironment.swift */; };
 		A1000060229F0001 /* TelemetrySetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000061229F0001 /* TelemetrySetup.swift */; };
+		A100006B229F0001 /* ShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100006C229F0001 /* ShareSheet.swift */; };
+		A100006D229F0001 /* PreviewAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A100006E229F0001 /* PreviewAssets.xcassets */; };
 		A1000064229F0001 /* CaptureTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = A1000063229F0001 /* CaptureTelemetry */; };
 		A1000067229F0001 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = A1000066229F0001 /* PostHog */; };
 		A100006A229F0001 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = A1000069229F0001 /* Sentry */; };
@@ -58,12 +56,10 @@
 		A1000029229F0001 /* RunViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunViews.swift"; sourceTree = "<group>"; };
 		A100002B229F0001 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Theme.swift"; sourceTree = "<group>"; };
 		A100002D229F0001 /* PreviewHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PreviewHarness.swift"; sourceTree = "<group>"; };
-		A100002F229F0001 /* HankenGrotesk-Variable.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "HankenGrotesk-Variable.ttf"; sourceTree = "<group>"; };
-		A1000031229F0001 /* MartianMono-Variable.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "MartianMono-Variable.ttf"; sourceTree = "<group>"; };
-		A1000033229F0001 /* OFL-HankenGrotesk.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OFL-HankenGrotesk.txt"; sourceTree = "<group>"; };
-		A1000035229F0001 /* OFL-MartianMono.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OFL-MartianMono.txt"; sourceTree = "<group>"; };
 		A1000040229F0001 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		A1000061229F0001 /* TelemetrySetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetrySetup.swift; sourceTree = "<group>"; };
+		A100006C229F0001 /* ShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheet.swift; sourceTree = "<group>"; };
+		A100006E229F0001 /* PreviewAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = PreviewAssets.xcassets; sourceTree = "<group>"; };
 		A1000042229F0001 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		A1000044229F0001 /* AppAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAPI.swift; sourceTree = "<group>"; };
 		A1000046229F0001 /* PKCE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PKCE.swift; sourceTree = "<group>"; };
@@ -120,12 +116,13 @@
 				A1000029229F0001 /* RunViews.swift */,
 				A1000020229F0001 /* RecentScenesView.swift */,
 				A100001E229F0001 /* SceneViewer.swift */,
+				A100006C229F0001 /* ShareSheet.swift */,
 				A1000038229F0001 /* SceneInfo.swift */,
 				A100001C229F0001 /* SplatWorldView.swift */,
 				A100002B229F0001 /* Theme.swift */,
 				A100002D229F0001 /* PreviewHarness.swift */,
 				A1000018229F0001 /* Assets.xcassets */,
-				A1000036229F0001 /* Fonts */,
+				A100006F229F0001 /* Preview Content */,
 				A1000006229F0001 /* Info.plist */,
 				A1000050229F0001 /* PrivacyInfo.xcprivacy */,
 				A1000052229F0001 /* SplatCapture.entitlements */,
@@ -133,15 +130,12 @@
 			path = SplatCapture;
 			sourceTree = "<group>";
 		};
-		A1000036229F0001 /* Fonts */ = {
+		A100006F229F0001 /* Preview Content */ = {
 			isa = PBXGroup;
 			children = (
-				A100002F229F0001 /* HankenGrotesk-Variable.ttf */,
-				A1000031229F0001 /* MartianMono-Variable.ttf */,
-				A1000033229F0001 /* OFL-HankenGrotesk.txt */,
-				A1000035229F0001 /* OFL-MartianMono.txt */,
+				A100006E229F0001 /* PreviewAssets.xcassets */,
 			);
-			path = Fonts;
+			path = "Preview Content";
 			sourceTree = "<group>";
 		};
 		A100000A229F0001 /* Products */ = {
@@ -220,11 +214,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1000017229F0001 /* Assets.xcassets in Resources */,
-				A100002E229F0001 /* HankenGrotesk-Variable.ttf in Resources */,
-				A1000030229F0001 /* MartianMono-Variable.ttf in Resources */,
-				A1000032229F0001 /* OFL-HankenGrotesk.txt in Resources */,
-				A1000034229F0001 /* OFL-MartianMono.txt in Resources */,
 				A1000051229F0001 /* PrivacyInfo.xcprivacy in Resources */,
+				A100006D229F0001 /* PreviewAssets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -249,6 +240,7 @@
 				A100002C229F0001 /* PreviewHarness.swift in Sources */,
 				A1000041229F0001 /* AppEnvironment.swift in Sources */,
 				A1000060229F0001 /* TelemetrySetup.swift in Sources */,
+				A100006B229F0001 /* ShareSheet.swift in Sources */,
 				A1000043229F0001 /* Keychain.swift in Sources */,
 				A1000045229F0001 /* AppAPI.swift in Sources */,
 				A1000047229F0001 /* PKCE.swift in Sources */,
@@ -320,9 +312,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = SplatCapture/SplatCapture.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_ASSET_PATHS = "\"SplatCapture/Preview Content\"";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SplatCapture/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Splat Capture";
+				INFOPLIST_KEY_CFBundleDisplayName = "Splat3D Capture";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -350,9 +343,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = SplatCapture/SplatCapture.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_ASSET_PATHS = "\"SplatCapture/Preview Content\"";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SplatCapture/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Splat Capture";
+				INFOPLIST_KEY_CFBundleDisplayName = "Splat3D Capture";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
