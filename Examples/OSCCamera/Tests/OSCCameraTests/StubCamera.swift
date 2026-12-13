@@ -11,8 +11,9 @@ final class StubCamera: URLProtocol {
     enum Reply {
         /// Answer with this status, headers and body.
         case answer(status: Int, headers: [String: String], body: Data)
-        /// Send the status, headers and body, then drop the connection, the
-        /// way a camera falling asleep mid-download looks to URLSession.
+        /// Send the status and headers, then the body in `chunkSize` pieces,
+        /// one every `chunkInterval`, then drop the connection: a camera
+        /// falling asleep mid-download.
         case drop(status: Int, headers: [String: String], body: Data)
         /// Fail before any answer, e.g. no camera on this Wi-Fi.
         case fail(URLError.Code)
@@ -33,12 +34,27 @@ final class StubCamera: URLProtocol {
     /// How long each answer takes, so overlapping requests would show.
     static let answerDelay: TimeInterval = 0.02
 
-    /// Time between two chunks of a `.stream` body.
+    /// Time between two chunks of a `.drop` or `.stream` body.
     static let chunkInterval: TimeInterval = 0.01
 
-    /// Set once the client has stopped listening to this request.
-    private let stopLock = NSLock()
+    /// Bytes in one chunk of a `.drop` body.
+    static let chunkSize = 100_000
+
+    /// How an answer ends.
+    private enum Ending {
+        case finish
+        case fail(URLError.Code)
+    }
+
+    /// This request's state, under `stateLock`.
+    private let stateLock = NSLock()
     private var isStopped = false
+    private var isCounted = true
+
+    #if canImport(Darwin)
+    /// The run loop of the thread that called `startLoading`.
+    private var clientRunLoop: CFRunLoop?
+    #endif
 
     // MARK: Test side
 
@@ -133,66 +149,121 @@ final class StubCamera: URLProtocol {
             return Self.handler?(request)
         }
 
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.answerDelay) {
-            // Closed before the client hears the end, so the next request
-            // can't be counted as overlapping this one.
-            Self.locked {
-                Self.inFlight -= 1
-            }
+        #if canImport(Darwin)
+        clientRunLoop = CFRunLoopGetCurrent()
+        #endif
+        later(Self.answerDelay) {
             self.send(reply ?? .fail(.unsupportedURL))
         }
     }
 
     override func stopLoading() {
-        stopLock.lock()
-        defer {
-            stopLock.unlock()
-        }
+        stateLock.lock()
         isStopped = true
+        stateLock.unlock()
+
+        uncount()
     }
 
     private func send(_ reply: Reply) {
         switch reply {
         case .answer(let status, let headers, let body):
             respond(status: status, headers: headers, body: body)
-            client?.urlProtocolDidFinishLoading(self)
+            end(.finish)
         case .drop(let status, let headers, let body):
-            respond(status: status, headers: headers, body: body)
-            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            respond(status: status, headers: headers, body: Data())
+            trickle(Self.chunks(of: body), then: .fail(.networkConnectionLost))
         case .fail(let code):
-            client?.urlProtocol(self, didFailWithError: URLError(code))
+            end(.fail(code))
         case .stream(let status, let headers, let chunk, let count):
             respond(status: status, headers: headers, body: Data())
-            stream(chunk, remaining: count)
+            trickle(Array(repeating: chunk, count: count)[...], then: .finish)
         }
     }
 
-    /// Send `remaining` more chunks, one every `chunkInterval`, while the
+    /// Send `chunks`, one every `chunkInterval`, then `ending`, while the
     /// client still listens.
-    private func stream(_ chunk: Data, remaining: Int) {
-        guard remaining > 0 else {
-            client?.urlProtocolDidFinishLoading(self)
+    private func trickle(_ chunks: ArraySlice<Data>, then ending: Ending) {
+        guard let chunk = chunks.first else {
+            end(ending)
             return
         }
 
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.chunkInterval) {
-            if self.stopped() {
-                return
-            }
+        later(Self.chunkInterval) {
             Self.locked {
                 Self.sentBodyBytes += chunk.count
             }
             self.client?.urlProtocol(self, didLoad: chunk)
-            self.stream(chunk, remaining: remaining - 1)
+            self.trickle(chunks.dropFirst(), then: ending)
         }
     }
 
+    private func end(_ ending: Ending) {
+        // Uncounted before the client hears the end, so the next request
+        // can't be counted as overlapping this one.
+        uncount()
+
+        switch ending {
+        case .finish:
+            client?.urlProtocolDidFinishLoading(self)
+        case .fail(let code):
+            client?.urlProtocol(self, didFailWithError: URLError(code))
+        }
+    }
+
+    /// Take this request out of `inFlight`, once.
+    private func uncount() {
+        stateLock.lock()
+        let wasCounted = isCounted
+        isCounted = false
+        stateLock.unlock()
+
+        if wasCounted {
+            Self.locked {
+                Self.inFlight -= 1
+            }
+        }
+    }
+
+    /// Run `work` on the client's thread after `delay`, unless the client
+    /// has stopped listening by then.
+    private func later(_ delay: TimeInterval, _ work: @escaping () -> Void) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+            self.onClientThread {
+                if self.stopped() {
+                    return
+                }
+                work()
+            }
+        }
+    }
+
+    /// Apple's URLSession wants its URLProtocol client called on the thread
+    /// that called `startLoading`; from another queue, macOS let a dropped
+    /// download's bytes reach the delegate after its failure. Linux runs no
+    /// run loop for URLProtocol, and keeps the order from any queue.
+    private func onClientThread(_ work: @escaping () -> Void) {
+        #if canImport(Darwin)
+        CFRunLoopPerformBlock(clientRunLoop, CFRunLoopMode.commonModes.rawValue, work)
+        CFRunLoopWakeUp(clientRunLoop)
+        #else
+        work()
+        #endif
+    }
+
     private func stopped() -> Bool {
-        stopLock.lock()
+        stateLock.lock()
         defer {
-            stopLock.unlock()
+            stateLock.unlock()
         }
         return isStopped
+    }
+
+    /// `body` cut into `chunkSize` pieces.
+    private static func chunks(of body: Data) -> ArraySlice<Data> {
+        let starts = stride(from: body.startIndex, to: body.endIndex, by: chunkSize)
+        let pieces = starts.map { body.subdata(in: $0..<min($0 + chunkSize, body.endIndex)) }
+        return pieces[...]
     }
 
     private func respond(status: Int, headers: [String: String], body: Data) {
