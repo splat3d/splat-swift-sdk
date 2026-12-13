@@ -157,6 +157,8 @@ enum Route: Hashable {
     case recentScenes
     /// A complete scene, for the viewer and its info sheet.
     case viewer(SplatScene)
+    /// One capture on this phone, at whatever state it is in.
+    case run(CaptureRun)
 
     // SplatScene is Equatable but not Hashable. Equal scenes share an ID,
     // so hashing the ID keeps equal routes' hashes equal.
@@ -167,6 +169,8 @@ enum Route: Hashable {
             break
         case .viewer(let scene):
             hasher.combine(scene.id)
+        case .run(let run):
+            hasher.combine(run)
         }
     }
 }
@@ -186,7 +190,13 @@ struct ContentView: View {
         self.session = session
         _model = StateObject(wrappedValue: CaptureModel(
             credentials: credentials,
-            onKeyRejected: { [weak session] in session?.keyRejected(credentials) }
+            onKeyRejected: { [weak session] in session?.keyRejected(credentials) },
+            onAccountChanged: { [weak session] in
+                guard let session else {
+                    return
+                }
+                Task { await session.refresh() }
+            }
         ))
     }
 
@@ -195,8 +205,9 @@ struct ContentView: View {
     }
 }
 
-/// The app's screens for one capture model: scanning full screen, and every
-/// other state on a navigation stack with Scenes and the viewer.
+/// The app's screens for one capture model: scanning full screen, and the
+/// start screen on a navigation stack with each capture, Scenes and the
+/// viewer.
 struct CaptureRoot: View {
 
     @ObservedObject var model: CaptureModel
@@ -213,13 +224,13 @@ struct CaptureRoot: View {
 
     var body: some View {
         Group {
-            if case .scanning = model.state {
+            if model.scanState == .scanning {
                 ScanningView(model: model, preset: preset)
             } else {
                 NavigationStack {
                     // Each screen sets its own title: large on the start
                     // screen, inline on the rest.
-                    screen
+                    HomeView(model: model, session: session, preset: $preset)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button {
@@ -240,10 +251,12 @@ struct CaptureRoot: View {
                                 RecentScenesView(credentials: credentials, onKeyRejected: keyRejected)
                             case .viewer(let scene):
                                 SceneViewerScreen(scene: scene, credentials: credentials, onKeyRejected: keyRejected)
+                            case .run(let run):
+                                RunScreen(model: model, run: run, connectivity: connectivity, showsPurchaseLinks: session.showsPurchaseLinks)
                             }
                         }
                         .sheet(isPresented: $showsAccount) {
-                            AccountView(session: session, runIsActive: model.isRunActive)
+                            AccountView(session: session, runIsActive: model.hasActiveRun)
                         }
                 }
             }
@@ -255,16 +268,14 @@ struct CaptureRoot: View {
                 Task { await session.refresh() }
             }
         }
-        // A run that ended may have spent credits or a scene of the month.
-        .onChange(of: model.isRunActive) { _, active in
-            if !active {
-                Task { await session.refresh() }
-            }
-        }
         .onChange(of: connectivity.isOnline) { _, online in
             if online {
                 model.networkReturned()
             }
+        }
+        // An .insv shared to the app (Open in, AirDrop) arrives here.
+        .onOpenURL { url in
+            Task { await model.importFiles([url], preset: preset) }
         }
     }
 
@@ -274,46 +285,14 @@ struct CaptureRoot: View {
         }
         session.keyRejected(credentials)
     }
-
-    @ViewBuilder
-    private var screen: some View {
-        switch model.state {
-        case .idle, .scanning:
-            HomeView(model: model, session: session, preset: $preset)
-        case .running(let progress):
-            RunningView(progress: progress, thumbnail: model.thumbnail, isOnline: connectivity.isOnline)
-        case .paused(let paused):
-            PausedView(
-                paused: paused,
-                showsPurchaseLinks: session.showsPurchaseLinks,
-                isOnline: connectivity.isOnline,
-                onResume: { model.resume() },
-                onDiscard: { model.discard() }
-            )
-        case .failed(let failed):
-            FailedView(
-                failed: failed,
-                onUploadAgain: { model.uploadAgain() },
-                onProcessAgain: { model.processAgain() },
-                onDiscard: { model.discard() }
-            )
-        case .complete(let scene):
-            CompleteView(
-                scene: scene,
-                thumbnail: model.thumbnail,
-                isDeleting: model.isDeleting,
-                deleteError: model.deleteError,
-                onDelete: { Task { await model.deleteCompletedScene() } },
-                onNewCapture: { model.reset() }
-            )
-        }
-    }
 }
 
 // MARK: - Home
 
-/// The start screen: preset, readiness checks, and Start capture. Anything
-/// that stops a capture says why and what to do, and Scenes stays open.
+/// The start screen: the captures on this phone, preset, readiness checks,
+/// and Start capture, which a capture uploading or processing doesn't stop.
+/// Anything that stops a capture says why and what to do, and Scenes stays
+/// open.
 struct HomeView: View {
 
     @ObservedObject var model: CaptureModel
@@ -321,6 +300,7 @@ struct HomeView: View {
     @Binding var preset: ScenePreset
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var isImporting = false
 
     private var rules: CaptureRules {
         CaptureRules(account: session.account, usage: session.usage, preset: preset)
@@ -345,6 +325,20 @@ struct HomeView: View {
             blocker
             rulesNotices
 
+            if !model.runs.isEmpty {
+                Section {
+                    ForEach(model.runs) { run in
+                        NavigationLink(value: Route.run(run)) {
+                            RunRow(run: run)
+                        }
+                    }
+                } header: {
+                    Text("Captures")
+                } footer: {
+                    Text("Each keeps going while you scan the next.")
+                }
+            }
+
             Section {
                 presetRows
             } header: {
@@ -364,6 +358,14 @@ struct HomeView: View {
                     Text(creditsText)
                 }
             }
+
+            Section {
+                Text("An Insta360 video (.insv), or \(Import360.minimumPhotos) or more Insta360 photos (.insp), with the preset above. No LiDAR or camera needed.")
+            } header: {
+                Text("360° camera")
+            } footer: {
+                Text("Plug the camera's microSD card into the phone with a USB-C card reader and pick the files from it in Files, or AirDrop them from a computer.")
+            }
         } actions: {
             // Scenes is in the toolbar.
             Button("Start capture") {
@@ -371,6 +373,29 @@ struct HomeView: View {
             }
             .actionStyle(.primary)
             .disabled(!canCapture)
+
+            Button("Import 360° files") {
+                isImporting = true
+            }
+            .actionStyle(.secondary)
+            .disabled(rules.blocksStart)
+        }
+        .fileImporter(
+            isPresented: $isImporting,
+            allowedContentTypes: Import360.pickableTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            picked(result)
+        }
+    }
+
+    /// Hand picked files to the model, which says what it can't upload.
+    private func picked(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            Task { await model.importFiles(urls, preset: preset) }
+        case .failure(let error):
+            model.notice = HomeNotice(title: "Couldn't open the files", detail: error.localizedDescription)
         }
     }
 
@@ -424,8 +449,9 @@ struct HomeView: View {
         model.cameraAccess == .denied || model.cameraAccess == .restricted
     }
 
+    /// Off while the last scan's video is being finished.
     private var canCapture: Bool {
-        model.hasLiDAR && !cameraDenied && !rules.blocksStart
+        model.hasLiDAR && !cameraDenied && !rules.blocksStart && model.scanState == .idle
     }
 
     /// "120 credits", or a dash until the account has loaded.

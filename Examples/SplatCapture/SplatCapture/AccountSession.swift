@@ -49,7 +49,8 @@ final class AccountSession {
 
     private let api = AppAPI(baseURL: AppEnvironment.apiURL)
     private let apiURL = AppEnvironment.apiURL
-    private let store: CaptureStore
+    /// Every capture on this phone: sign-out discards them.
+    private let library: CaptureLibrary
     #if DEBUG
     private var isPreview = false
     #endif
@@ -64,7 +65,7 @@ final class AccountSession {
 
     init() {
         Keychain.forgetKeysOfEarlierInstall()
-        store = .live
+        library = .live
         if let key = Keychain.apiKey(for: AppEnvironment.apiURL) {
             state = .signedIn(APICredentials(apiKey: key, apiURL: AppEnvironment.apiURL))
         } else {
@@ -83,7 +84,7 @@ final class AccountSession {
         self.account = account
         self.usage = usage
         self.showsPurchaseLinks = showsPurchaseLinks
-        store = CaptureStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("PreviewCapture"))
+        library = CaptureLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent("PreviewCaptures"))
         isPreview = true
     }
     #endif
@@ -195,7 +196,7 @@ final class AccountSession {
             }
             Keychain.deleteAPIKey(for: apiURL)
         }
-        store.clear()
+        library.clear()
         forget(notice: notice)
     }
 

@@ -54,8 +54,9 @@ site's `webcredentials` association, which the entitlements list.
 
 After signing in, the start screen shows what the account allows, from
 `GET /v1/app/account` and the SDK's `getUsage()`: the credit balance, what
-each preset costs, and the scenes used this month. Start stays off when the
-balance is below the preset's cost or the month's scene limit is used up, and
+each preset costs, and the scenes used this month. **Start capture** and
+**Import 360° files** stay off when the balance is below the preset's cost or
+the month's scene limit is used up, and
 a warning shows when scenes already fill the plan's processing slots (a scan
 still starts; its launch waits for a free slot). These checks only say early
 what the server would say late: it enforces every rule, and when the account
@@ -109,13 +110,18 @@ the scene and says it can't draw it.
    time recorded: **Keep recording**, or **Discard scan**, which deletes it
    as Cancel does. The minimum is `CaptureLength.minimum` in
    `CaptureModel.swift`
-6. The app saves the capture, uploads the video and ARKit poses, launches
-   processing and follows it step by step: upload (with bytes sent), launch,
-   process (the stage in words, and the percent), and the scene's thumbnail
-   as soon as the pipeline makes one
-7. When done, the screen shows the preset and the training time, and **View
-   in 3D** explores the scene in the app. **Open on splat-3d.com** (the web
-   viewer) and **Delete scene** are in the **More** menu (…) at the top right
+6. The app goes back to the start screen at once, with the capture at the
+   top of **Captures**, and saves, uploads and processes it from there:
+   you can start the next scan, or import 360° files, while it runs. Each
+   capture is a `CaptureRun` with its own client and files. Its row shows
+   where it is; tap it to follow it step by step: upload (with bytes
+   sent), launch, process (the stage in words, and the percent), and the
+   scene's thumbnail as soon as the pipeline makes one
+7. When done, the capture's screen shows the preset and the training time,
+   and **View in 3D** explores the scene in the app. **Open on
+   splat-3d.com** (the web viewer) and **Delete scene** are in the **More**
+   menu (…) at the top right. **Done** takes it off the start screen; the
+   scene stays in Scenes
 
 **Scenes** (top right) lists the account's latest scenes with their status
 and preset. A complete one opens in 3D. Swipe or long-press a row to delete
@@ -134,20 +140,21 @@ raw error:
 | App killed mid-run | On the next launch, the run picks up | Resumes by itself: `client.resume(sceneID:preset:arkitPoses:lidarPoints:)` with the saved capture |
 | App killed mid-upload | Resume gets `source_missing`, before anything is charged | Uploads by itself to a new scene from the saved capture; the old one is deleted |
 | Not enough credits | **Not enough credits**, worded from the error code | **Add credits** (US storefront only), then **Resume** |
-| Too many scenes processing | The plan's limit, worded from the error code | **Resume** later |
+| Too many scenes processing (`queue_full`) | The plan's limit, worded from the error code; nothing charged | Resumes by itself when another capture in the app finishes processing, or **Resume** |
 | Monthly limit reached | Worded from the error code | **Open billing** (US storefront only), or **Resume** next month |
-| The key is rejected (401) | **Signed out** | Sign in again; the capture waits and resumes |
+| The key is rejected (401) | **Signed out** | Sign in again; the captures wait and resume |
 | Job failed or cancelled on the server | **Processing failed** (refunded) or **Scene cancelled** | **Process again** (a new, charged scene) or discard |
-| The API can't use the upload (`source_unusable`) | **The server can't use this capture**, nothing charged | **New capture**, which also deletes the scene |
+| The API can't use the upload (`source_unusable`) | **The server can't use this capture**, nothing charged | **Dismiss**, which also deletes the scene |
 | Unknown status | The step reads **Working** | Keeps waiting |
 | No LiDAR, camera off | Said on the start screen, with **Open Settings** for the camera | Scenes still work |
 
-So that a killed app can resume, `CaptureStore.swift` keeps the capture in
-Application Support (out of iCloud backups) from before the scene is created
-until it completes or you discard it: the video, the poses and LiDAR points
-the launch resends, the preset, and the scene ID from `onSceneCreated`. A run
-that failed comes back on its failed screen after a relaunch, with the same
-next step.
+So that a killed app can resume, `CaptureStore.swift` keeps each capture in
+a folder of its own in Application Support (out of iCloud backups) from
+before the scene is created until it completes or you discard it: the video,
+the poses and LiDAR points the launch resends, the preset, and the scene ID
+from `onSceneCreated`. After a relaunch every capture is back on the start
+screen and picks up; one that failed comes back failed, with the same next
+step.
 
 ### Previewing states
 
@@ -260,10 +267,10 @@ Key sections are marked with `// MARK: - Splat3D Integration` comments:
 |---|---|
 | `AccountSession.swift`, `AppAPI.swift`, `PKCE.swift`, `Keychain.swift`, `AppEnvironment.swift` | Sign-in, the key, the account calls, and where the app points |
 | `SignInView.swift`, `AccountView.swift`, `CaptureRules.swift` | The sign-in and account screens, and the rules before capture |
-| `CaptureModel.swift` | The run: scan, upload, resume, the error reading, background time |
-| `CaptureStore.swift` | The capture on disk, for resuming after a relaunch |
+| `CaptureModel.swift` | The scan and the list of captures; each capture's run (`CaptureRun`): upload, resume, the error reading, background time |
+| `CaptureStore.swift` | Each capture on disk, for resuming after a relaunch |
 | `ContentView.swift` | Start screen, camera view, navigation |
-| `RunViews.swift` | Progress, paused, failed and complete screens |
+| `RunViews.swift` | A capture's progress, paused, failed and complete screens, and its row on the start screen |
 | `RecentScenesView.swift` | Scenes: list, thumbnails, delete |
 | `SceneViewer.swift`, `SplatWorldView.swift` | The 3D viewer |
 | `SceneInfo.swift` | The viewer's info sheet, and how scene facts are written |
