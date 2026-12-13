@@ -35,6 +35,10 @@ jobs:
       - name: Example app telemetry tests
         run: swift test --package-path Examples/SplatCapture/Telemetry
 
+      # The Insta360 X6 client, against the camera's recorded answers.
+      - name: OSC camera tests
+        run: swift test --package-path Examples/OSCCamera
+
       # Data-race safety is an error in Swift 6 language mode.
       - name: Library in Swift 6 mode
         run: swift build -Xswiftc -swift-version -Xswiftc 6

@@ -1,0 +1,59 @@
+{
+  "name": "camera.listFiles",
+  "results": {
+    "entries": [
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_125444_00_014.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_125444_00_014.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_125444_00_014.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_125015_01_013.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_125015_01_013.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_125015_01_013.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_125015_00_013.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_125015_00_013.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_125015_00_013.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261203_201851_01_012.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261203_201851_01_012.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261203_201851_01_012.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261203_201851_00_012.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261203_201851_00_012.insv",
+        "isProcessed": true,
+        "name": "VID_20261203_201851_00_012.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      }
+    ],
+    "totalEntries": 20
+  },
+  "state": "done"
+}
