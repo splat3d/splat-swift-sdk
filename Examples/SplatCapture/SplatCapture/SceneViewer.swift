@@ -1,3 +1,4 @@
+import CaptureTelemetry
 import SwiftUI
 import Splat3D
 import SplatKit
@@ -94,7 +95,10 @@ struct SceneViewerScreen: View {
         .sheet(item: $sheet) { _ in
             SceneInfoSheet(scene: scene, viewing: showsControls ? SceneViewerModel.format : nil)
         }
-        .task { await model.load() }
+        .task {
+            Telemetry.shared.record(.viewedIn3D)
+            await model.load()
+        }
         .onDisappear { model.close() }
     }
 

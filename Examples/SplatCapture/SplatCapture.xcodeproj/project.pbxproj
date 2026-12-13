@@ -27,6 +27,10 @@
 		A1000032229F0001 /* OFL-HankenGrotesk.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1000033229F0001 /* OFL-HankenGrotesk.txt */; };
 		A1000034229F0001 /* OFL-MartianMono.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1000035229F0001 /* OFL-MartianMono.txt */; };
 		A1000041229F0001 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000040229F0001 /* AppEnvironment.swift */; };
+		A1000060229F0001 /* TelemetrySetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000061229F0001 /* TelemetrySetup.swift */; };
+		A1000064229F0001 /* CaptureTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = A1000063229F0001 /* CaptureTelemetry */; };
+		A1000067229F0001 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = A1000066229F0001 /* PostHog */; };
+		A100006A229F0001 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = A1000069229F0001 /* Sentry */; };
 		A1000043229F0001 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000042229F0001 /* Keychain.swift */; };
 		A1000045229F0001 /* AppAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000044229F0001 /* AppAPI.swift */; };
 		A1000047229F0001 /* PKCE.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000046229F0001 /* PKCE.swift */; };
@@ -59,6 +63,7 @@
 		A1000033229F0001 /* OFL-HankenGrotesk.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OFL-HankenGrotesk.txt"; sourceTree = "<group>"; };
 		A1000035229F0001 /* OFL-MartianMono.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OFL-MartianMono.txt"; sourceTree = "<group>"; };
 		A1000040229F0001 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
+		A1000061229F0001 /* TelemetrySetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetrySetup.swift; sourceTree = "<group>"; };
 		A1000042229F0001 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		A1000044229F0001 /* AppAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAPI.swift; sourceTree = "<group>"; };
 		A1000046229F0001 /* PKCE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PKCE.swift; sourceTree = "<group>"; };
@@ -77,6 +82,9 @@
 			files = (
 				A1000010229F0001 /* Splat3D in Frameworks */,
 				A1000021229F0001 /* SplatKit in Frameworks */,
+				A1000064229F0001 /* CaptureTelemetry in Frameworks */,
+				A1000067229F0001 /* PostHog in Frameworks */,
+				A100006A229F0001 /* Sentry in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -98,6 +106,7 @@
 				A1000002229F0001 /* SplatCaptureApp.swift */,
 				A1000004229F0001 /* ContentView.swift */,
 				A1000040229F0001 /* AppEnvironment.swift */,
+				A1000061229F0001 /* TelemetrySetup.swift */,
 				A1000042229F0001 /* Keychain.swift */,
 				A1000044229F0001 /* AppAPI.swift */,
 				A1000046229F0001 /* PKCE.swift */,
@@ -162,6 +171,9 @@
 			packageProductDependencies = (
 				A100000F229F0001 /* Splat3D */,
 				A1000023229F0001 /* SplatKit */,
+				A1000063229F0001 /* CaptureTelemetry */,
+				A1000066229F0001 /* PostHog */,
+				A1000069229F0001 /* Sentry */,
 			);
 			productName = SplatCapture;
 			productReference = A1000005229F0001 /* SplatCapture.app */;
@@ -189,6 +201,9 @@
 			packageReferences = (
 				A1000012229F0001 /* XCLocalSwiftPackageReference "../../" */,
 				A1000022229F0001 /* XCRemoteSwiftPackageReference "splatkit-ios" */,
+				A1000062229F0001 /* XCLocalSwiftPackageReference "Telemetry" */,
+				A1000065229F0001 /* XCRemoteSwiftPackageReference "posthog-ios" */,
+				A1000068229F0001 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 			);
 			productRefGroup = A100000A229F0001 /* Products */;
 			projectDirPath = "";
@@ -233,6 +248,7 @@
 				A100002A229F0001 /* Theme.swift in Sources */,
 				A100002C229F0001 /* PreviewHarness.swift in Sources */,
 				A1000041229F0001 /* AppEnvironment.swift in Sources */,
+				A1000060229F0001 /* TelemetrySetup.swift in Sources */,
 				A1000043229F0001 /* Keychain.swift in Sources */,
 				A1000045229F0001 /* AppAPI.swift in Sources */,
 				A1000047229F0001 /* PKCE.swift in Sources */,
@@ -384,6 +400,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "../../";
 		};
+		A1000062229F0001 /* XCLocalSwiftPackageReference "Telemetry" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Telemetry;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -393,6 +413,22 @@
 			requirement = {
 				kind = exactVersion;
 				version = "0.1.0-beta.1";
+			};
+		};
+		A1000065229F0001 /* XCRemoteSwiftPackageReference "posthog-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/PostHog/posthog-ios";
+			requirement = {
+				kind = exactVersion;
+				version = 4.5.5;
+			};
+		};
+		A1000068229F0001 /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/getsentry/sentry-cocoa";
+			requirement = {
+				kind = exactVersion;
+				version = 9.37.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -406,6 +442,21 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1000022229F0001 /* XCRemoteSwiftPackageReference "splatkit-ios" */;
 			productName = SplatKit;
+		};
+		A1000063229F0001 /* CaptureTelemetry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1000062229F0001 /* XCLocalSwiftPackageReference "Telemetry" */;
+			productName = CaptureTelemetry;
+		};
+		A1000066229F0001 /* PostHog */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1000065229F0001 /* XCRemoteSwiftPackageReference "posthog-ios" */;
+			productName = PostHog;
+		};
+		A1000069229F0001 /* Sentry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1000068229F0001 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
+			productName = Sentry;
 		};
 /* End XCSwiftPackageProductDependency section */
 

@@ -1,4 +1,5 @@
 import AuthenticationServices
+import CaptureTelemetry
 import Foundation
 import Observation
 import StoreKit
@@ -117,6 +118,9 @@ final class AccountSession {
         } catch {
             let backedOut = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
             state = .signedOut(notice: backedOut ? nil : Self.signInFailed)
+            if !backedOut {
+                Self.reportSignInFailure("browser")
+            }
             return
         }
 
@@ -131,6 +135,7 @@ final class AccountSession {
         }
         guard value("state") == expectedState, let code = value("code") else {
             state = .signedOut(notice: Self.signInFailed)
+            Self.reportSignInFailure("bad_callback")
             return
         }
 
@@ -140,14 +145,37 @@ final class AccountSession {
                 // The key exists server-side; don't leave it active.
                 try? await api.revokeKey(apiKey: token.apiKey)
                 state = .signedOut(notice: Self.signInFailed)
+                Self.reportSignInFailure("keychain")
                 return
             }
             state = .signedIn(APICredentials(apiKey: token.apiKey, apiURL: apiURL))
         } catch {
             state = .signedOut(notice: error.localizedDescription)
+            Self.reportSignInFailure(Self.exchangeCode(error))
             return
         }
+        Telemetry.shared.record(.signedIn)
         await refresh()
+    }
+
+    private static func reportSignInFailure(_ code: String) {
+        Telemetry.shared.record(.failed(stage: .signIn, code: code, resumes: false))
+    }
+
+    /// Why trading the code for a key failed, for analytics.
+    private static func exchangeCode(_ error: Error) -> String {
+        switch error {
+        case AppAPIError.invalidGrant:
+            return "invalid_grant"
+        case AppAPIError.unauthorized:
+            return "unauthorized"
+        case AppAPIError.failed:
+            return "token_failed"
+        case is URLError:
+            return "connection"
+        default:
+            return Identifier.other
+        }
     }
 
     /// Why the last sign-in ended, while signed out.
@@ -215,6 +243,7 @@ final class AccountSession {
         account = nil
         usage = nil
         state = .signedOut(notice: notice)
+        Telemetry.shared.signedOut()
     }
 
     // MARK: Rules
@@ -247,6 +276,9 @@ final class AccountSession {
         }
         if case .success(let account) = accountResult {
             self.account = account
+            if let userID = account.userID {
+                Telemetry.shared.identify(userID: userID)
+            }
         }
         if case .success(let usage) = usageResult {
             self.usage = usage

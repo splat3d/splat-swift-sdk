@@ -14,8 +14,10 @@ twice.
    Liquid Glass, which only the iOS 26 SDK compiles; it still runs on iOS 17
 2. The project references the Splat3D SDK as a local SPM package (two
    directories up), and SplatKit `0.1.0-beta.1` from GitHub, which downloads a
-   prebuilt XCFramework. Xcode resolves both automatically; the first build
-   needs a network connection.
+   prebuilt XCFramework. For analytics and crash reports it also takes
+   `Telemetry/` (a local package), posthog-ios `4.5.5` and sentry-cocoa
+   `9.37.0`, pinned exactly. Xcode resolves them automatically; the first
+   build needs a network connection.
 3. Select your physical iPhone as the run destination and hit **Run**. The
    app asks you to sign in on splat-3d.com; there is no key to set up.
 
@@ -276,6 +278,46 @@ Key sections are marked with `// MARK: - Splat3D Integration` comments:
 | `SceneInfo.swift` | The viewer's info sheet, and how scene facts are written |
 | `Theme.swift` | Splat3D's look: colors, type, cards, glass buttons and surfaces, the mark |
 | `PreviewHarness.swift` | Debug only: every state, with made-up data |
+| `TelemetrySetup.swift`, `Telemetry/` | Analytics and crash reports: the vendors' setup, and the events and their rules (a package with its own tests) |
+
+## Analytics and crash reports
+
+The app reports how it is used to PostHog (the website's project, through
+its relay at `splat-3d.com/rx`) and its crashes to Sentry. The Splat3D
+package reports nothing, and CI fails if `Package.swift` or `Sources/` name
+either vendor.
+
+| Event | Properties |
+|---|---|
+| `app_opened` | at launch and on each return from the background |
+| `app_signed_in` | |
+| `app_capture_started` | |
+| `app_capture_finished` | `preset`, `seconds` |
+| `app_360_imported` | `kind` (`video`, `photos`, `zip`), `files` |
+| `app_scene_launched`, `app_scene_ready` | `preset`, `source` (`capture`, `import_360`) |
+| `app_scene_viewed` | |
+| `app_failed` | `stage`, `code` (the API's error code, or the app's, e.g. `connection`), `resumes` |
+
+Every event also carries `app_version` and `app_build`. Event properties
+never hold an email, an API key, a file name or a message: free strings must
+be a code such as `queue_full`, or they are sent as `other`. PostHog gets no
+GeoIP, locale or time zone, and none of its autocapture: lifecycle events,
+screens, taps, session replay, surveys, feature flags and crash capture are
+off. Sentry gets crashes only, with no tracing, HTTP or tap breadcrumbs,
+failed-request events, screenshots or IP address.
+
+After sign-in both name the user by the account's id, which
+`GET /v1/app/account` returns as `user_id`; signing out resets both. Before
+sign-in, and with an API that doesn't send the id yet, events go under
+PostHog's anonymous id.
+
+The settings are in `SplatCapture.xcconfig`: `POSTHOG_PROJECT_KEY`,
+`POSTHOG_HOST` and `SENTRY_DSN`. Write the host and the DSN without
+`https://` (xcconfig reads `//` as a comment). An empty value turns its half
+off. Staging builds (`-SplatEnvironment staging`) send crash reports only,
+tagged `staging`, and the Simulator and the state previews send nothing.
+Building this example for yourself? Empty those three lines, or point them
+at your own projects.
 
 ## Design
 
@@ -317,6 +359,11 @@ Before archiving:
 - [ ] `CURRENT_PROJECT_VERSION` is higher than the last upload
 - [ ] The Release `Info.plist` has no `SplatAPIKey` (CI checks this, and that
       the privacy manifest and entitlements ship)
+- [ ] `SENTRY_DSN` in `SplatCapture.xcconfig` is set, if crash reports should
+      ship
+- [ ] After the archive, upload its dSYMs to Sentry, or crash reports show
+      no symbols: `sentry-cli debug-files upload --org splat-3d --project
+      <project> <archive>/dSYMs`
 
 ## Credits
 

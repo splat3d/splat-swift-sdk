@@ -23,6 +23,10 @@ enum AppEnvironment {
     static let deleteAccountURL = webURL.appending(path: "dashboard/settings/account")
     static let privacyURL = webURL.appending(path: "privacy")
 
+    /// Staging's API: its crash reports are tagged staging, and it sends no
+    /// analytics.
+    static let isStaging = apiURL != production.api
+
     private struct Hosts {
         let web: URL
         let api: URL
