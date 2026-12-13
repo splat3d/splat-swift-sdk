@@ -238,14 +238,17 @@ final class CaptureModel: ObservableObject {
     private let credentials: AccountSession.APICredentials?
     /// The API refused the key (401): the app signs out.
     private let onKeyRejected: @MainActor () -> Void
-    /// A scene stopped processing: credits and the scenes running may have
-    /// moved, so the account's rules are read again.
+    /// A capture's scene launched or stopped processing: credits and the
+    /// scenes running may have moved, so the account's rules are read again.
     private let onAccountChanged: @MainActor () -> Void
 
     private var trackingTask: Task<Void, Never>?
     private var durationTimer: Timer?
     private var scanStart: Date?
     private var lastPoseTick = 0
+    /// A run's key was refused while a scan was recording: the sign-out
+    /// waits for the scan to stop.
+    private var keyRejectedWhileScanning = false
 
     private let haptics = UIImpactFeedbackGenerator(style: .medium)
 
@@ -379,6 +382,8 @@ final class CaptureModel: ObservableObject {
     /// disk and sees it through. The start screen is back at once, listing
     /// the run; the next scan can start once the video is finished.
     func stopAndUpload(preset: ScenePreset) async {
+        // After the capture is saved, so it resumes after the next sign-in.
+        defer { signOutIfKeyRejected() }
         stopScanTimers()
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         scanState = .finishing
@@ -457,6 +462,7 @@ final class CaptureModel: ObservableObject {
 
     /// Stop recording and throw the scan away: nothing is saved or sent.
     func cancelScan() async {
+        defer { signOutIfKeyRejected() }
         stopScanTimers()
         // SplatScanner has no cancel: stop() finishes the video, then it goes.
         if let capture = try? await scanner.stop() {
@@ -507,9 +513,35 @@ final class CaptureModel: ObservableObject {
             self?.resumeQueued()
             self?.onAccountChanged()
         }
-        run.onKeyRejected = { [weak self] in
-            self?.onKeyRejected()
+        run.onLaunched = { [weak self] in
+            self?.onAccountChanged()
         }
+        run.onKeyRejected = { [weak self] in
+            self?.keyRejected()
+        }
+    }
+
+    /// A run's key was refused (401). Signing out closes the camera, so a
+    /// scan under way finishes first.
+    ///
+    ///   idle ─────────────────> sign out now
+    ///   scanning, finishing ──> sign out once Stop has saved the capture
+    ///                           (or Cancel has dropped it)
+    private func keyRejected() {
+        guard scanState == .idle else {
+            keyRejectedWhileScanning = true
+            return
+        }
+        onKeyRejected()
+    }
+
+    /// The scan is over: a key refused during it signs out now.
+    private func signOutIfKeyRejected() {
+        guard keyRejectedWhileScanning else {
+            return
+        }
+        keyRejectedWhileScanning = false
+        onKeyRejected()
     }
 
     /// A scene stopped processing, which frees one of the account's slots:
@@ -618,6 +650,8 @@ final class CaptureRun: ObservableObject, Identifiable {
 
     /// Called when this run's scene stops processing, complete or failed.
     var onSlotFreed: (() -> Void)?
+    /// Called when the API accepted this run's launch: it was charged.
+    var onLaunched: (() -> Void)?
     /// Called when the API refuses the key (401): the app signs out.
     var onKeyRejected: (() -> Void)?
 
@@ -943,6 +977,7 @@ final class CaptureRun: ObservableObject, Identifiable {
 
     /// A progress callback from the SDK.
     private func report(_ status: SceneStatus, _ percent: Double?) {
+        let wasProcessing = isProcessing
         updateProgress { progress in
             guard status == .uploading else {
                 progress.step = .processing
@@ -958,6 +993,10 @@ final class CaptureRun: ObservableObject, Identifiable {
             } else if percent == Self.uploadFinished {
                 progress.step = max(progress.step, .launching)
             }
+        }
+        // The first status after a launch: the scene was charged.
+        if !wasProcessing, isProcessing {
+            onLaunched?()
         }
         loadThumbnail(after: status)
     }
