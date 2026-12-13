@@ -81,6 +81,13 @@ struct RunProgress: Equatable {
     var bytesTotal: Int64?
 }
 
+/// Whether the app may link to buying credits, which the App Store allows
+/// only in the US storefront.
+enum PurchaseLinks {
+    case shown
+    case hidden
+}
+
 /// A run that stopped before its outcome was known, and can resume.
 struct PausedRun {
 
@@ -91,10 +98,11 @@ struct PausedRun {
         case backgrounded
         /// Found on launch: the app was killed mid-run.
         case appClosed
-        case insufficientCredits(String)
+        case insufficientCredits
         /// The plan's limit on scenes processing at once.
-        case queueFull(String)
-        case quotaExceeded(String)
+        case queueFull
+        case quotaExceeded
+        /// The API refused this device's key: the app signs out.
         case keyRejected
         /// SplatClient stopped waiting; the job may still finish.
         case timedOut
@@ -213,7 +221,11 @@ final class CaptureModel: ObservableObject {
 
     /// Capture needs LiDAR: SplatScanner records its mesh as points.
     let hasLiDAR: Bool
-    let hasAPIKey: Bool
+    /// A capture is on its way or waiting to resume: signing out would
+    /// drop it.
+    var hasActiveRun: Bool {
+        runs.contains { $0.isActive }
+    }
 
     /// Exposed so the scanning view can attach an ARSCNView to the session.
     var arSession: ARSession? { scanner.session }
@@ -221,11 +233,22 @@ final class CaptureModel: ObservableObject {
     // MARK: - Splat3D Integration: Scanner Setup
     private let scanner = SplatScanner()
     private let library: CaptureLibrary
+    /// The signed-in device's key, which each new run's client uses. `nil`
+    /// in previews, which reach no API.
+    private let credentials: AccountSession.APICredentials?
+    /// The API refused the key (401): the app signs out.
+    private let onKeyRejected: @MainActor () -> Void
+    /// A capture's scene launched or stopped processing: credits and the
+    /// scenes running may have moved, so the account's rules are read again.
+    private let onAccountChanged: @MainActor () -> Void
 
     private var trackingTask: Task<Void, Never>?
     private var durationTimer: Timer?
     private var scanStart: Date?
     private var lastPoseTick = 0
+    /// A run's key was refused while a scan was recording: the sign-out
+    /// waits for the scan to stop.
+    private var keyRejectedWhileScanning = false
 
     private let haptics = UIImpactFeedbackGenerator(style: .medium)
 
@@ -236,7 +259,11 @@ final class CaptureModel: ObservableObject {
     private static let posesPerTick = 5
     private static let trackingPollInterval: Duration = .milliseconds(500)
 
-    convenience init() {
+    convenience init(
+        credentials: AccountSession.APICredentials,
+        onKeyRejected: @escaping @MainActor () -> Void,
+        onAccountChanged: @escaping @MainActor () -> Void
+    ) {
         let library = CaptureLibrary.live
 
         // A capture on disk means the app was killed mid-run: it resumes once
@@ -245,30 +272,36 @@ final class CaptureModel: ObservableObject {
         let runs = library.load().map { kept in
             let state: RunState = kept.run.failure.map(RunState.failed)
                 ?? .paused(PausedRun(sceneID: kept.run.sceneID, phase: nil, cause: .appClosed, interruption: nil))
-            return CaptureRun(store: kept.store, run: kept.run, state: state)
+            return CaptureRun(store: kept.store, run: kept.run, state: state, credentials: credentials)
         }
 
         self.init(
-            hasAPIKey: apiKey != nil,
             hasLiDAR: ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh),
             cameraAccess: AVCaptureDevice.authorizationStatus(for: .video),
             library: library,
-            runs: runs
+            runs: runs,
+            credentials: credentials,
+            onKeyRejected: onKeyRejected,
+            onAccountChanged: onAccountChanged
         )
     }
 
     private init(
-        hasAPIKey: Bool,
         hasLiDAR: Bool,
         cameraAccess: AVAuthorizationStatus,
         library: CaptureLibrary,
-        runs: [CaptureRun]
+        runs: [CaptureRun],
+        credentials: AccountSession.APICredentials?,
+        onKeyRejected: @escaping @MainActor () -> Void,
+        onAccountChanged: @escaping @MainActor () -> Void
     ) {
-        self.hasAPIKey = hasAPIKey
         self.hasLiDAR = hasLiDAR
         self.cameraAccess = cameraAccess
         self.library = library
         self.runs = runs
+        self.credentials = credentials
+        self.onKeyRejected = onKeyRejected
+        self.onAccountChanged = onAccountChanged
         runs.forEach(watch)
     }
 
@@ -302,7 +335,7 @@ final class CaptureModel: ObservableObject {
 
     func startScan() async {
         // The start screen explains each of these; the button is off for them.
-        guard hasAPIKey, hasLiDAR, scanState == .idle else {
+        guard hasLiDAR, scanState == .idle else {
             return
         }
         if cameraAccess == .notDetermined {
@@ -349,6 +382,8 @@ final class CaptureModel: ObservableObject {
     /// disk and sees it through. The start screen is back at once, listing
     /// the run; the next scan can start once the video is finished.
     func stopAndUpload(preset: ScenePreset) async {
+        // After the capture is saved, so it resumes after the next sign-in.
+        defer { signOutIfKeyRejected() }
         stopScanTimers()
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         scanState = .finishing
@@ -384,7 +419,7 @@ final class CaptureModel: ObservableObject {
     /// copied in first, so a relaunch resumes from the copy, then go up as a
     /// scan does, without poses, beside any capture already running.
     func importFiles(_ urls: [URL], preset: ScenePreset) async {
-        guard hasAPIKey, !urls.isEmpty else {
+        guard !urls.isEmpty else {
             return
         }
         defer {
@@ -427,6 +462,7 @@ final class CaptureModel: ObservableObject {
 
     /// Stop recording and throw the scan away: nothing is saved or sent.
     func cancelScan() async {
+        defer { signOutIfKeyRejected() }
         stopScanTimers()
         // SplatScanner has no cancel: stop() finishes the video, then it goes.
         if let capture = try? await scanner.stop() {
@@ -462,7 +498,7 @@ final class CaptureModel: ObservableObject {
 
     /// A new capture at the top of the list, saving.
     private func add(_ store: CaptureStore, _ run: CaptureStore.Run) -> CaptureRun {
-        let newRun = CaptureRun(store: store, run: run, state: .running(RunProgress(step: .saving)))
+        let newRun = CaptureRun(store: store, run: run, state: .running(RunProgress(step: .saving)), credentials: credentials)
         watch(newRun)
         runs.insert(newRun, at: 0)
         return newRun
@@ -475,7 +511,37 @@ final class CaptureModel: ObservableObject {
     private func watch(_ run: CaptureRun) {
         run.onSlotFreed = { [weak self] in
             self?.resumeQueued()
+            self?.onAccountChanged()
         }
+        run.onLaunched = { [weak self] in
+            self?.onAccountChanged()
+        }
+        run.onKeyRejected = { [weak self] in
+            self?.keyRejected()
+        }
+    }
+
+    /// A run's key was refused (401). Signing out closes the camera, so a
+    /// scan under way finishes first.
+    ///
+    ///   idle ─────────────────> sign out now
+    ///   scanning, finishing ──> sign out once Stop has saved the capture
+    ///                           (or Cancel has dropped it)
+    private func keyRejected() {
+        guard scanState == .idle else {
+            keyRejectedWhileScanning = true
+            return
+        }
+        onKeyRejected()
+    }
+
+    /// The scan is over: a key refused during it signs out now.
+    private func signOutIfKeyRejected() {
+        guard keyRejectedWhileScanning else {
+            return
+        }
+        keyRejectedWhileScanning = false
+        onKeyRejected()
     }
 
     /// A scene stopped processing, which frees one of the account's slots:
@@ -584,6 +650,10 @@ final class CaptureRun: ObservableObject, Identifiable {
 
     /// Called when this run's scene stops processing, complete or failed.
     var onSlotFreed: (() -> Void)?
+    /// Called when the API accepted this run's launch: it was charged.
+    var onLaunched: (() -> Void)?
+    /// Called when the API refuses the key (401): the app signs out.
+    var onKeyRejected: (() -> Void)?
 
     // MARK: - Splat3D Integration: Client Setup
     private let client: SplatClient?
@@ -614,12 +684,13 @@ final class CaptureRun: ObservableObject, Identifiable {
     private static let uploadStarted: Double = 0
     private static let uploadFinished: Double = 100
 
-    /// A run with a client of its own, on a session of its own.
-    convenience init(store: CaptureStore, run: CaptureStore.Run, state: RunState) {
+    /// A run with a client of its own, on a session of its own, with the
+    /// signed-in device's key. No credentials (a preview) means no client.
+    convenience init(store: CaptureStore, run: CaptureStore.Run, state: RunState, credentials: AccountSession.APICredentials?) {
         let transfers = TransferWatcher()
         let session = URLSession(configuration: .default, delegate: transfers, delegateQueue: nil)
         self.init(
-            client: apiKey.map { SplatClient(apiKey: $0, baseURL: apiBaseURL, session: session) },
+            client: credentials.map { SplatClient(apiKey: $0.apiKey, baseURL: $0.apiURL, session: session) },
             session: session,
             transfers: transfers,
             store: store,
@@ -651,6 +722,16 @@ final class CaptureRun: ObservableObject, Identifiable {
     deinit {
         // Tasks already sent finish; the session then lets go of its delegate.
         session?.finishTasksAndInvalidate()
+    }
+
+    /// Running or paused: it still has somewhere to go.
+    var isActive: Bool {
+        switch state {
+        case .running, .paused:
+            return true
+        case .failed, .complete:
+            return false
+        }
     }
 
     /// Paused by queue_full: the account had as many scenes processing as
@@ -858,8 +939,7 @@ final class CaptureRun: ObservableObject, Identifiable {
     /// Run one SDK call to its outcome, with background time while it runs.
     private func perform(from progress: RunProgress, _ operation: @escaping @MainActor (SplatClient) async throws -> SplatScene) {
         guard let client else {
-            // A build without a key, finding captures an earlier build kept.
-            state = .paused(PausedRun(sceneID: sceneID, phase: nil, cause: .other("No API key. \(missingAPIKeyMessage)"), interruption: nil))
+            // A preview's run: it reaches no API.
             return
         }
 
@@ -897,6 +977,7 @@ final class CaptureRun: ObservableObject, Identifiable {
 
     /// A progress callback from the SDK.
     private func report(_ status: SceneStatus, _ percent: Double?) {
+        let wasProcessing = isProcessing
         updateProgress { progress in
             guard status == .uploading else {
                 progress.step = .processing
@@ -912,6 +993,10 @@ final class CaptureRun: ObservableObject, Identifiable {
             } else if percent == Self.uploadFinished {
                 progress.step = max(progress.step, .launching)
             }
+        }
+        // The first status after a launch: the scene was charged.
+        if !wasProcessing, isProcessing {
+            onLaunched?()
         }
         loadThumbnail(after: status)
     }
@@ -970,6 +1055,11 @@ final class CaptureRun: ObservableObject, Identifiable {
         switch RunOutcome(error, sceneID: sceneID, cancelledBy: canceller) {
         case .paused(let paused):
             state = .paused(paused)
+            // The capture stays on disk, and resumes after the next sign-in.
+            if paused.cause == .keyRejected {
+                onKeyRejected?()
+                return
+            }
             // Background time ran out, and the app is already back in front.
             if paused.cause == .backgrounded, UIApplication.shared.applicationState == .active {
                 resume()
@@ -1075,6 +1165,9 @@ final class CaptureRun: ObservableObject, Identifiable {
             // MARK: - Splat3D Integration: Delete
             try await client.deleteScene(id: scene.id)
         } catch {
+            if case SplatError.unauthorized = error {
+                onKeyRejected?()
+            }
             deleteError = error.localizedDescription
             return false
         }
@@ -1274,11 +1367,11 @@ enum RunOutcome {
         if let refusal = (error as? SplatError)?.apiError {
             switch refusal.code {
             case Code.insufficientCredits:
-                return .insufficientCredits(refusal.message)
+                return .insufficientCredits
             case Code.queueFull:
-                return .queueFull(refusal.message)
+                return .queueFull
             case Code.quotaExceeded:
-                return .quotaExceeded(refusal.message)
+                return .quotaExceeded
             default:
                 return .other(refusal.message)
             }
@@ -1327,7 +1420,7 @@ extension PausedRun {
         case .quotaExceeded:
             return "Monthly limit reached"
         case .keyRejected:
-            return "API key rejected"
+            return "Signed out"
         case .timedOut:
             return "Still processing"
         case .other:
@@ -1335,7 +1428,9 @@ extension PausedRun {
         }
     }
 
-    var detail: String {
+    /// What the pause says. Built from the error code, never from the API's
+    /// message, which sends people to "Upgrade your plan".
+    func detail(_ links: PurchaseLinks) -> String {
         switch cause {
         case .connection:
             return "The network dropped before Splat Capture heard back."
@@ -1343,14 +1438,18 @@ extension PausedRun {
             return "iOS paused Splat Capture soon after you left it. It picks up when you come back, or tap Resume."
         case .appClosed:
             return "Splat Capture closed while this capture was on its way. Resume picks up where it stopped."
-        case .insufficientCredits(let message):
-            return "\(Self.droppingCreditsPreamble(message)) Add credits, then Resume."
-        case .queueFull(let message):
-            return message
-        case .quotaExceeded(let message):
-            return "\(message) Change your plan in billing, or Resume next month."
+        case .insufficientCredits:
+            return links == .shown
+                ? "Not enough credits. Add credits, then Resume."
+                : "Not enough credits. Resume once your account has enough credits."
+        case .queueFull:
+            return "Your plan allows only so many scenes processing at once. Resume when one finishes."
+        case .quotaExceeded:
+            return links == .shown
+                ? "Monthly limit reached. Change your plan in billing, or Resume next month."
+                : "Monthly limit reached. Resume next month."
         case .keyRejected:
-            return "The API didn't accept this build's key. Set SPLAT_API_KEY in Secrets.xcconfig and build again."
+            return AppAuth.signedOutNotice
         case .timedOut:
             return "Splat Capture stopped waiting, but the job may still finish. Resume keeps watching."
         case .other(let message):
@@ -1376,18 +1475,6 @@ extension PausedRun {
             return "Processing was charged once, and keeps running on the server."
         }
         return "A launch that went through is replayed, not charged again."
-    }
-
-    /// The API's refusal opens with what the title already says: "Not
-    /// enough credits" over "Insufficient credits. Need 10 credits to
-    /// process this scene."
-    private static let creditsPreamble = "Insufficient credits. "
-
-    private static func droppingCreditsPreamble(_ message: String) -> String {
-        guard message.hasPrefix(creditsPreamble) else {
-            return message
-        }
-        return String(message.dropFirst(creditsPreamble.count))
     }
 
     /// The API refuses these launches before charging anything.
@@ -1473,7 +1560,6 @@ extension CaptureModel {
     /// The device and capture a preview pretends to have.
     struct PreviewSetup {
         var hasLiDAR = true
-        var hasAPIKey = true
         var cameraAccess = AVAuthorizationStatus.authorized
         var scanning: (poses: Int, frames: Int, elapsed: TimeInterval, tracking: TrackingStatus?)?
     }
@@ -1482,11 +1568,13 @@ extension CaptureModel {
     /// client, so nothing it shows can reach the API.
     static func preview(_ setup: PreviewSetup = PreviewSetup(), runs: [CaptureRun] = []) -> CaptureModel {
         let model = CaptureModel(
-            hasAPIKey: setup.hasAPIKey,
             hasLiDAR: setup.hasLiDAR,
             cameraAccess: setup.cameraAccess,
             library: CaptureLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent("PreviewCaptures")),
-            runs: runs
+            runs: runs,
+            credentials: nil,
+            onKeyRejected: {},
+            onAccountChanged: {}
         )
         model.isPreview = true
         if let scanning = setup.scanning {

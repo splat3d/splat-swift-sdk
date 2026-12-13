@@ -188,6 +188,15 @@ struct CaptureLibrary {
         return kept.sorted { $0.run.createdAt > $1.run.createdAt }
     }
 
+    /// Forget every capture, e.g. on sign-out: their scenes stay in Scenes.
+    func clear() {
+        let files = FileManager.default
+        try? files.removeItem(at: directory)
+        if let legacyDirectory {
+            try? files.removeItem(at: legacyDirectory)
+        }
+    }
+
     /// Move an earlier version's capture into a folder of its own here.
     private func adoptLegacyCapture() {
         let files = FileManager.default

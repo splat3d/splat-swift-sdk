@@ -5,50 +5,21 @@ import Splat3D
 
 // MARK: - Splat3D Integration: Configuration
 //
-// 1. Your API key is read at runtime from the SPLAT_API_KEY build setting.
-//    Copy Secrets.example.xcconfig to Secrets.xcconfig (git ignores it) and set
-//    it there. Never put a key in source: this repository is public.
+// 1. The app holds no API key. The user signs in on splat-3d.com and the app
+//    gets a key made for this device, kept in the Keychain (AccountSession.swift).
+//    Each screen's model builds its own SplatClient from those credentials.
 // 2. The SDK entry points used in this app:
 //    - SplatScanner  — captures video + ARKit poses (CaptureModel.swift)
 //    - SplatClient   — uploads and processes via the Splat API, resumes an
 //                      interrupted run without paying twice, fetches the
 //                      thumbnail and deletes (CaptureModel.swift); lists and
 //                      deletes scenes (RecentScenesView.swift) and downloads
-//                      their SPZ (SceneViewer.swift)
+//                      their SPZ (SceneViewer.swift); reads the month's usage
+//                      (AccountSession.swift)
 //    - ARKitPose     — pose format sent to the API (handled internally by
 //                      SplatScanner, and saved by CaptureStore.swift)
 // 3. SplatKit (github.com/Xget7/splatkit-ios, MIT) draws the downloaded scene
 //    natively: see SplatWorldView.swift.
-
-/// Your Splat API key, from the `SplatAPIKey` Info.plist entry, which the build
-/// fills from `SPLAT_API_KEY` in Secrets.xcconfig. `nil` until you set it.
-let apiKey: String? = {
-    guard let key = Bundle.main.object(forInfoDictionaryKey: "SplatAPIKey") as? String,
-          key.hasPrefix("s3d_") else {
-        return nil
-    }
-    return key
-}()
-
-/// The API this build talks to: `https://` + `SPLAT_API_HOST` when
-/// Secrets.xcconfig sets it (e.g. a staging Worker, whose key it then needs),
-/// else api.splat-3d.com. A host, not a URL: an xcconfig value ends at `//`.
-let apiBaseURL: URL = {
-    guard let host = Bundle.main.object(forInfoDictionaryKey: "SplatAPIHost") as? String,
-          !host.isEmpty,
-          let url = URL(string: "https://\(host)") else {
-        return productionAPIURL
-    }
-    return url
-}()
-
-private let productionAPIURL = URL(string: "https://api.splat-3d.com")!
-
-/// What to do when no key is set, under a title that says so.
-let missingAPIKeyMessage = """
-    Copy Examples/SplatCapture/Secrets.example.xcconfig to Secrets.xcconfig, \
-    set SPLAT_API_KEY to your key, and build again.
-    """
 
 // MARK: - Mesh Material
 
@@ -208,11 +179,29 @@ enum Route: Hashable {
 
 struct ContentView: View {
 
-    @StateObject private var model = CaptureModel()
+    let credentials: AccountSession.APICredentials
+    let session: AccountSession
+
+    @StateObject private var model: CaptureModel
     @StateObject private var connectivity = Connectivity()
 
+    init(credentials: AccountSession.APICredentials, session: AccountSession) {
+        self.credentials = credentials
+        self.session = session
+        _model = StateObject(wrappedValue: CaptureModel(
+            credentials: credentials,
+            onKeyRejected: { [weak session] in session?.keyRejected(credentials) },
+            onAccountChanged: { [weak session] in
+                guard let session else {
+                    return
+                }
+                Task { await session.refresh() }
+            }
+        ))
+    }
+
     var body: some View {
-        CaptureRoot(model: model, connectivity: connectivity)
+        CaptureRoot(model: model, connectivity: connectivity, session: session, credentials: credentials)
     }
 }
 
@@ -223,6 +212,11 @@ struct CaptureRoot: View {
 
     @ObservedObject var model: CaptureModel
     @ObservedObject var connectivity: Connectivity
+    let session: AccountSession
+    /// `nil` in previews, which reach no API.
+    let credentials: AccountSession.APICredentials?
+
+    @State private var showsAccount = false
 
     // Fast by default: the quickest and cheapest preset, for trying things out.
     @AppStorage("scenePreset") private var preset = ScenePreset.fast
@@ -236,8 +230,15 @@ struct CaptureRoot: View {
                 NavigationStack {
                     // Each screen sets its own title: large on the start
                     // screen, inline on the rest.
-                    HomeView(model: model, preset: $preset)
+                    HomeView(model: model, session: session, preset: $preset)
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button {
+                                    showsAccount = true
+                                } label: {
+                                    Label("Account", systemImage: ToolbarSymbol.named("person"))
+                                }
+                            }
                             ToolbarItem(placement: .topBarTrailing) {
                                 NavigationLink(value: Route.recentScenes) {
                                     Label("Scenes", systemImage: "square.stack.3d.up")
@@ -247,12 +248,15 @@ struct CaptureRoot: View {
                         .navigationDestination(for: Route.self) { route in
                             switch route {
                             case .recentScenes:
-                                RecentScenesView()
+                                RecentScenesView(credentials: credentials, onKeyRejected: keyRejected)
                             case .viewer(let scene):
-                                SceneViewerScreen(scene: scene)
+                                SceneViewerScreen(scene: scene, credentials: credentials, onKeyRejected: keyRejected)
                             case .run(let run):
-                                RunScreen(model: model, run: run, connectivity: connectivity)
+                                RunScreen(model: model, run: run, connectivity: connectivity, showsPurchaseLinks: session.showsPurchaseLinks)
                             }
+                        }
+                        .sheet(isPresented: $showsAccount) {
+                            AccountView(session: session, runIsActive: model.hasActiveRun)
                         }
                 }
             }
@@ -261,6 +265,7 @@ struct CaptureRoot: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 model.appBecameActive()
+                Task { await session.refresh() }
             }
         }
         .onChange(of: connectivity.isOnline) { _, online in
@@ -273,6 +278,13 @@ struct CaptureRoot: View {
             Task { await model.importFiles([url], preset: preset) }
         }
     }
+
+    private func keyRejected() {
+        guard let credentials else {
+            return
+        }
+        session.keyRejected(credentials)
+    }
 }
 
 // MARK: - Home
@@ -284,10 +296,15 @@ struct CaptureRoot: View {
 struct HomeView: View {
 
     @ObservedObject var model: CaptureModel
+    let session: AccountSession
     @Binding var preset: ScenePreset
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isImporting = false
+
+    private var rules: CaptureRules {
+        CaptureRules(account: session.account, usage: session.usage, preset: preset)
+    }
 
     var body: some View {
         // Titled by what it does: the app's name is on the Home Screen.
@@ -306,6 +323,7 @@ struct HomeView: View {
             }
 
             blocker
+            rulesNotices
 
             if !model.runs.isEmpty {
                 Section {
@@ -336,8 +354,8 @@ struct HomeView: View {
                 FactRow(label: "Camera") {
                     StatusLabel(state: cameraDot, text: cameraText)
                 }
-                FactRow(label: "API key") {
-                    StatusLabel(state: model.hasAPIKey ? .done : .failed, text: model.hasAPIKey ? "Set" : "Missing")
+                FactRow(label: "Credits") {
+                    Text(creditsText)
                 }
             }
 
@@ -360,7 +378,7 @@ struct HomeView: View {
                 isImporting = true
             }
             .actionStyle(.secondary)
-            .disabled(!model.hasAPIKey)
+            .disabled(rules.blocksStart)
         }
         .fileImporter(
             isPresented: $isImporting,
@@ -404,15 +422,24 @@ struct HomeView: View {
     private var presetPicker: some View {
         Picker("Preset", selection: $preset) {
             ForEach(ScenePreset.allCases, id: \.self) { option in
-                Text(option.title)
+                Text(label(of: option))
                     .tag(option)
             }
         }
     }
 
-    /// "800 px · 3K iterations · about 3 min".
+    /// Rows have room for the cost; segments only for the title.
+    private func label(of option: ScenePreset) -> String {
+        guard dynamicTypeSize.isAccessibilitySize,
+              let credits = session.account?.presets.first(where: { $0.preset == option })?.credits else {
+            return option.title
+        }
+        return "\(option.title) · \(credits) credits"
+    }
+
+    /// "800 px · 3K iterations · about 3 min · 10 credits".
     private var presetSummary: some View {
-        Text(preset.summary)
+        Text(rules.cost.map { "\(preset.summary) · \($0) credits" } ?? preset.summary)
             .typeStyle(.data)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -424,7 +451,15 @@ struct HomeView: View {
 
     /// Off while the last scan's video is being finished.
     private var canCapture: Bool {
-        model.hasAPIKey && model.hasLiDAR && !cameraDenied && model.scanState == .idle
+        model.hasLiDAR && !cameraDenied && !rules.blocksStart && model.scanState == .idle
+    }
+
+    /// "120 credits", or a dash until the account has loaded.
+    private var creditsText: String {
+        guard let account = session.account else {
+            return "—"
+        }
+        return "\(account.creditBalance.formatted()) credits"
     }
 
     private var cameraDot: DotState {
@@ -452,9 +487,7 @@ struct HomeView: View {
     /// What stops a capture on this device, worst first.
     @ViewBuilder
     private var blocker: some View {
-        if !model.hasAPIKey {
-            NoticeCard(tone: .alarm, title: "No API key", detail: missingAPIKeyMessage)
-        } else if !model.hasLiDAR {
+        if !model.hasLiDAR {
             NoticeCard(
                 tone: .neutral,
                 title: "This device has no LiDAR scanner",
@@ -474,6 +507,23 @@ struct HomeView: View {
                 }
                 .actionStyle(.secondary, width: .fitted)
             }
+        }
+    }
+
+    /// What the account says about this capture: why Start is off, or a
+    /// warning with Start on.
+    @ViewBuilder
+    private var rulesNotices: some View {
+        if let block = rules.block {
+            NoticeCard(tone: .alarm, title: block.title, detail: block.detail) {
+                if case .credits = block, session.showsPurchaseLinks {
+                    Link("Add credits", destination: AppEnvironment.billingURL)
+                        .actionStyle(.secondary, width: .fitted)
+                }
+            }
+        }
+        if let warning = rules.warning {
+            NoticeCard(tone: .neutral, title: "Scenes are processing", detail: warning)
         }
     }
 }
