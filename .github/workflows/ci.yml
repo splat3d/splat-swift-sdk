@@ -35,6 +35,10 @@ jobs:
       - name: Example app telemetry tests
         run: swift test --package-path Examples/SplatCapture/Telemetry
 
+      # The example app's "Moving fast" check, on simulated camera motion.
+      - name: Example app pace tests
+        run: swift test --package-path Examples/SplatCapture/Pace
+
       # The Insta360 X6 client, against the camera's recorded answers.
       - name: OSC camera tests
         run: swift test --package-path Examples/OSCCamera

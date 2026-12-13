@@ -2,6 +2,9 @@ import SwiftUI
 import ARKit
 import SceneKit
 import Splat3D
+#if DEBUG
+import CapturePace
+#endif
 
 // MARK: - Splat3D Integration: Configuration
 //
@@ -694,9 +697,10 @@ struct Card<Content: View>: View {
 /// 30 s minimum.
 ///
 ///   [×]        ● 0:18        ● Moving fast
+///     turn 9 px · move 4 px · 0.42 rad/s · 0.12 m/s    Debug builds only
 ///
-///        ┌ Slow down ──────────────┐   only while ARKit reports
-///        └─────────────────────────┘   excessive motion
+///        ┌ Slow down ──────────────┐   only while moving fast
+///        └─────────────────────────┘
 ///
 ///          12 s to the 30 s minimum
 ///                 (■)          Standard
@@ -738,6 +742,9 @@ struct ScanningView: View {
                 GlassGroup(spacing: Self.glassSpacing) {
                     topBar
                 }
+                #if DEBUG
+                paceReadout
+                #endif
 
                 Spacer()
 
@@ -880,6 +887,30 @@ struct ScanningView: View {
             .accessibilityIdentifier("scan.tracking")
         }
     }
+
+    #if DEBUG
+    /// The pace check's blurs, then its turn rate and speed, so Zach can
+    /// tell us what slow and fast swings measure while its limit is tuned.
+    @ViewBuilder
+    private var paceReadout: some View {
+        if let reading = model.paceReading {
+            Text(verbatim: Self.paceText(reading))
+                .font(.caption.monospacedDigit())
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.black.opacity(0.6), in: Capsule())
+                .accessibilityIdentifier("scan.pace")
+        }
+    }
+
+    /// "turn 9 px · move 4 px · 0.42 rad/s · 0.12 m/s".
+    private static func paceText(_ reading: PaceReading) -> String {
+        String(
+            format: "turn %.0f px · move %.0f px · %.2f rad/s · %.2f m/s",
+            reading.turnBlur, reading.moveBlur, reading.turnRate, reading.speed
+        )
+    }
+    #endif
 
     /// The shutter in the middle, the preset to its right; at accessibility
     /// sizes the preset goes above it.

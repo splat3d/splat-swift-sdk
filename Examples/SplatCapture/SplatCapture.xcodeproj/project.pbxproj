@@ -27,6 +27,7 @@
 		A100006B229F0001 /* ShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100006C229F0001 /* ShareSheet.swift */; };
 		A100006D229F0001 /* PreviewAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A100006E229F0001 /* PreviewAssets.xcassets */; };
 		A1000064229F0001 /* CaptureTelemetry in Frameworks */ = {isa = PBXBuildFile; productRef = A1000063229F0001 /* CaptureTelemetry */; };
+		A1000070229F0001 /* CapturePace in Frameworks */ = {isa = PBXBuildFile; productRef = A1000072229F0001 /* CapturePace */; };
 		A1000067229F0001 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = A1000066229F0001 /* PostHog */; };
 		A100006A229F0001 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = A1000069229F0001 /* Sentry */; };
 		A1000043229F0001 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000042229F0001 /* Keychain.swift */; };
@@ -79,6 +80,7 @@
 				A1000010229F0001 /* Splat3D in Frameworks */,
 				A1000021229F0001 /* SplatKit in Frameworks */,
 				A1000064229F0001 /* CaptureTelemetry in Frameworks */,
+				A1000070229F0001 /* CapturePace in Frameworks */,
 				A1000067229F0001 /* PostHog in Frameworks */,
 				A100006A229F0001 /* Sentry in Frameworks */,
 			);
@@ -166,6 +168,7 @@
 				A100000F229F0001 /* Splat3D */,
 				A1000023229F0001 /* SplatKit */,
 				A1000063229F0001 /* CaptureTelemetry */,
+				A1000072229F0001 /* CapturePace */,
 				A1000066229F0001 /* PostHog */,
 				A1000069229F0001 /* Sentry */,
 			);
@@ -196,6 +199,7 @@
 				A1000012229F0001 /* XCLocalSwiftPackageReference "../../" */,
 				A1000022229F0001 /* XCRemoteSwiftPackageReference "splatkit-ios" */,
 				A1000062229F0001 /* XCLocalSwiftPackageReference "Telemetry" */,
+				A1000071229F0001 /* XCLocalSwiftPackageReference "Pace" */,
 				A1000065229F0001 /* XCRemoteSwiftPackageReference "posthog-ios" */,
 				A1000068229F0001 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 			);
@@ -398,6 +402,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Telemetry;
 		};
+		A1000071229F0001 /* XCLocalSwiftPackageReference "Pace" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Pace;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -441,6 +449,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1000062229F0001 /* XCLocalSwiftPackageReference "Telemetry" */;
 			productName = CaptureTelemetry;
+		};
+		A1000072229F0001 /* CapturePace */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1000071229F0001 /* XCLocalSwiftPackageReference "Pace" */;
+			productName = CapturePace;
 		};
 		A1000066229F0001 /* PostHog */ = {
 			isa = XCSwiftPackageProductDependency;
