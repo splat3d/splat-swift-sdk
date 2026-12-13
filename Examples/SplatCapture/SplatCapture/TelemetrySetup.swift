@@ -64,13 +64,18 @@ private final class PostHogAnalytics: AnalyticsClient {
         config.captureElementInteractions = false
         config.captureSwiftUIElementInteractions = false
         config.rageClickConfig.enabled = false
-        config.sessionReplay = false
-        config.surveys = false
         config.capturePushNotificationSubscriptions = false
         config.capturePushNotificationOpened = false
         config.enableSwizzling = false
-        // Sentry reports crashes; two crash handlers would race.
-        config.errorTrackingConfig.autoCapture = false
+
+        // Session replay, surveys (on by default) and crash capture exist
+        // only when posthog-ios's package traits are on: Xcode 27 turns
+        // them on, Xcode 26 builds without them. Off wherever they exist.
+        // Crash capture stays off because Sentry reports crashes, and two
+        // crash handlers would race.
+        Self.turnOff("sessionReplay", in: config)
+        Self.turnOff("surveys", in: config)
+        Self.turnOff("autoCapture", in: config.errorTrackingConfig)
 
         // No feature flags, so no /flags requests.
         config.preloadFeatureFlags = false
@@ -88,6 +93,16 @@ private final class PostHogAnalytics: AnalyticsClient {
         }
 
         PostHogSDK.shared.setup(config)
+    }
+
+    /// Sets a Bool option to false if this build of posthog-ios has it,
+    /// through its Objective-C setter: "surveys" calls setSurveys:.
+    private static func turnOff(_ option: String, in object: NSObject) {
+        let setter = NSSelectorFromString("set" + option.prefix(1).uppercased() + option.dropFirst() + ":")
+        guard object.responds(to: setter) else {
+            return
+        }
+        object.setValue(false, forKey: option)
     }
 
     func capture(_ event: String, properties: [String: TelemetryValue]) {
