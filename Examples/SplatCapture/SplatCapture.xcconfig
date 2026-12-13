@@ -6,4 +6,4 @@
 // The version people see, and the build number. TestFlight refuses a build
 // number it has seen for this version: raise it for every upload.
 MARKETING_VERSION = 1.1.0
-CURRENT_PROJECT_VERSION = 2
+CURRENT_PROJECT_VERSION = 3
