@@ -1,0 +1,26 @@
+{
+  "_sensorModuleType": "Dual_Fisheye",
+  "_vendorVersion": "v1.1_build1",
+  "api": [
+    "/osc/info",
+    "/osc/state",
+    "/osc/checkForUpdates",
+    "/osc/commands/execute",
+    "/osc/commands/status"
+  ],
+  "apiLevel": [
+    2
+  ],
+  "endpoints": {
+    "httpPort": 80,
+    "httpUpdatesPort": 10080
+  },
+  "firmwareVersion": "v1.3.59",
+  "gps": false,
+  "gyro": true,
+  "manufacturer": "Arashi Vision",
+  "model": "Insta360 X6",
+  "serialNumber": "XXXXXXXXXXXXXX",
+  "supportUrl": "https://www.insta360.com/",
+  "uptime": 10627
+}

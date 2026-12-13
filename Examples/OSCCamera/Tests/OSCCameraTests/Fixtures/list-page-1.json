@@ -1,0 +1,159 @@
+{
+  "name": "camera.listFiles",
+  "results": {
+    "entries": [
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261212_183450_01_021.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261212_183450_01_021.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261212_183450_01_021.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261212_183450_00_021.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261212_183450_00_021.insv",
+        "isProcessed": true,
+        "name": "VID_20261212_183450_00_021.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_154403_01_020.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_154403_01_020.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_154403_01_020.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_154403_00_020.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_154403_00_020.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_154403_00_020.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_154256_01_019.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_154256_01_019.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_154256_01_019.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_154256_00_019.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_154256_00_019.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_154256_00_019.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_153727_01_018.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_153727_01_018.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_153727_01_018.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_153727_00_018.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_153727_00_018.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_153727_00_018.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_130516_01_017.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_130516_01_017.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_130516_01_017.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_130516_00_017.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_130516_00_017.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_130516_00_017.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_130255_01_016.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_130255_01_016.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_130255_01_016.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_130255_00_016.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_130255_00_016.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_130255_00_016.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_125710_01_015.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_125710_01_015.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_125710_01_015.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/VID_20261205_125710_00_015.insv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/VID_20261205_125710_00_015.insv",
+        "isProcessed": true,
+        "name": "VID_20261205_125710_00_015.insv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      },
+      {
+        "_localFileUrl": "/storage_internal/DCIM/Camera01/LRV_20261205_125444_01_014.lrv",
+        "dateTimeZone": "",
+        "fileUrl": "http://192.168.42.1:80/storage_internal/DCIM/Camera01/LRV_20261205_125444_01_014.lrv",
+        "isProcessed": true,
+        "name": "LRV_20261205_125444_01_014.lrv",
+        "previewUrl": "",
+        "size": 0,
+        "thumbnail": ""
+      }
+    ],
+    "totalEntries": 20
+  },
+  "state": "done"
+}
