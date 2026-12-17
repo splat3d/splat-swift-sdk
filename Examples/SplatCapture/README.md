@@ -92,7 +92,8 @@ screen says capture needs it and keeps **Start capture** off. Scenes and the
 viewer still work.
 
 **View in 3D** draws with Metal on Apple GPU family 7: A14, M1 or newer; the
-Simulator draws too, up to its 256 MB GPU buffers (about 7M splats). The app goes by SplatKit's `SplatMetalView.isAvailable`,
+Simulator draws too, but its GPU buffers stop at 256 MB, which an 8M-splat
+scene exceeds. The app goes by SplatKit's `SplatMetalView.isAvailable`,
 which is also false when SplatKit's Metal setup fails (shader compile, command
 queue or buffers). Where it's false, the app downloads
 the scene and says it can't draw it.
