@@ -206,10 +206,9 @@ struct SceneViewerScreen: View {
         SplatWorldView(
             file: file,
             mode: mode,
-            // SplatKit reads SPZ as +Y down (World Labs' convention) and
-            // turns it over; Splat3D scenes are +Y up, so the view turns
-            // it back unless the user flips it.
-            flipped: !userFlipped,
+            // SplatKit reads an untagged SPZ as +Y up, as Splat3D writes
+            // it, so the picture turns only when the user flips it.
+            flipped: userFlipped,
             walkSpeed: walkSpeed,
             resetCount: resetCount,
             isActive: scenePhase == .active,
