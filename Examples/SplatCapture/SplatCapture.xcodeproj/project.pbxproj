@@ -411,10 +411,10 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		A1000022229F0001 /* XCRemoteSwiftPackageReference "splatkit-ios" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Xget7/splatkit-ios";
+			repositoryURL = "https://github.com/splat3d/splatkit-ios";
 			requirement = {
 				kind = exactVersion;
-				version = "0.1.0-beta.1";
+				version = "0.1.0-beta.5-splat3d.1";
 			};
 		};
 		A1000065229F0001 /* XCRemoteSwiftPackageReference "posthog-ios" */ = {

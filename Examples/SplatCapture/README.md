@@ -13,7 +13,8 @@ twice.
 1. Open `SplatCapture.xcodeproj` in Xcode 26 or later. The app uses iOS 26's
    Liquid Glass, which only the iOS 26 SDK compiles; it still runs on iOS 17
 2. The project references the Splat3D SDK as a local SPM package (two
-   directories up), and SplatKit `0.1.0-beta.1` from GitHub, which downloads a
+   directories up), and SplatKit `0.1.0-beta.5-splat3d.1` from
+   [Splat3D's fork](https://github.com/splat3d/splatkit-ios), which downloads a
    prebuilt XCFramework. For analytics and crash reports it also takes
    `Telemetry/` (a local package), posthog-ios `4.5.5` and sentry-cocoa
    `9.37.0`, pinned exactly. The "Moving fast" check is `Pace/`, another
@@ -90,10 +91,11 @@ The app requires only ARKit to install. On a device without LiDAR, the start
 screen says capture needs it and keeps **Start capture** off. Scenes and the
 viewer still work.
 
-**View in 3D** draws with Metal on Apple GPU family 7: A14, M1 or newer, on a
-physical device. The app goes by SplatKit's `SplatMetalView.isAvailable`,
+**View in 3D** draws with Metal on Apple GPU family 7: A14, M1 or newer; the
+Simulator draws too, but its GPU buffers stop at 256 MB, which an 8M-splat
+scene exceeds. The app goes by SplatKit's `SplatMetalView.isAvailable`,
 which is also false when SplatKit's Metal setup fails (shader compile, command
-queue or buffers). Where it's false, as in the Simulator, the app downloads
+queue or buffers). Where it's false, the app downloads
 the scene and says it can't draw it.
 
 ## Usage
@@ -243,21 +245,20 @@ What can go wrong, and what the app says:
 Asking again would bring the same answer for these two, so instead of **Try
 again** the screen offers **Open on splat-3d.com**, whose viewer needs no SPZ.
 - **SplatKit couldn't load this scene**: SplatKit refused the file. Its
-  message follows. "SPZ payload exceeds the decoded size ceiling" means the
-  scene is too big for SplatKit: it accepts at most 768 MiB unpacked, and
-  counts a Splat3D SPZ (version 4) at 236 B per splat with degree-3 spherical
-  harmonics, the pipeline's default. That's about 3.4M splats; **Recent
-  Scenes** shows each scene's count.
+  message follows. "World needs about ... of memory to load" means the scene
+  doesn't fit the memory free on the phone. The viewer first loads it again
+  with less view-dependent colour (one degree of spherical harmonics lower
+  each time) and shows this only when none is left to drop. An 8M-splat scene
+  loaded that way on an iPhone 17 Pro, at degree 2, and drew at about 23
+  frames a second.
 
 ### Which way is up
 
-SplatKit has no orientation setting: it reads every SPZ as World Labs files
-are laid out, +Y down, and turns it half a turn about X. Splat3D's pipeline
-turns scenes so +Y is up, the convention of PlayCanvas, three.js and
-SuperSplat, and writes the SPZ with those coordinates as they are. Those would
-come out upside down, so the viewer rotates SplatKit's picture half a turn on
-screen. Touches turn with it, so dragging still follows the picture. **Flip**
-turns it half a turn again, which shows SplatKit's own orientation.
+SplatKit reads an SPZ that names no frame as +Y up, which is how Splat3D's
+pipeline writes scenes (the convention of PlayCanvas, three.js and
+SuperSplat), so the viewer shows them as they are. **Flip** turns the picture
+half a turn on screen. Touches turn with it, so dragging still follows the
+picture.
 
 The pipeline doesn't get every scene upright yet. ARKit scenes processed before
 it took up from ARKit's gravity direction can be about 90° off, which **Flip**
@@ -399,6 +400,7 @@ Before archiving:
 ## Credits
 
 3D viewing uses [SplatKit](https://github.com/Xget7/splatkit-ios), copyright
-(c) 2026 Juan Ignacio Andrade, under the MIT License. Its XCFramework carries
+(c) 2026 Juan Ignacio Andrade, under the MIT License, built from
+[Splat3D's fork](https://github.com/splat3d/splatkit-ios). Its XCFramework carries
 the notices of what it bundles (SPZ, Zstandard, JSON for Modern C++ and
 splat-transform) in `SplatKitCore.xcframework/Notices`.

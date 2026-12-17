@@ -71,7 +71,7 @@ struct SplatWorldView: UIViewRepresentable {
         }
 
         context.coordinator.attach(to: container.splatView)
-        container.splatView.loadWorld(file: file)
+        context.coordinator.load(file)
         return container
     }
 
@@ -136,8 +136,10 @@ struct Orbit {
 
     /// Splat3D normalizes scenes so the capture cameras sit about 1 unit from
     /// the origin, their median position: around the subject of an object
-    /// capture, mid-room in a walkthrough. Start a little further out.
-    static let start = Orbit(azimuth: 0, elevation: 0, distance: 1.5)
+    /// capture, mid-room in a walkthrough. Start a little further out, on
+    /// the -Z side: where the viewer stood while SplatKit turned every SPZ
+    /// over and the view turned it back.
+    static let start = Orbit(azimuth: .pi, elevation: 0, distance: 1.5)
 
     static let distances: ClosedRange<Float> = 0.05...50
     /// Short of SplatKit's 85° pitch limit.
@@ -181,6 +183,16 @@ extension SplatWorldView {
         private var resetCount = 0
         private var statsTimer: Timer?
 
+        /// The world being loaded, kept to load it again with less detail.
+        private var file: URL?
+        /// Spherical harmonics degree kept from the file: view-dependent
+        /// colour, most of a big world's memory.
+        private var harmonics = Coordinator.fullHarmonics
+
+        private static let fullHarmonics = 3
+        /// How SplatKit words a world that doesn't fit the memory free now.
+        private static let memoryRefusal = "of memory to load"
+
         private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
 
@@ -197,6 +209,27 @@ extension SplatWorldView {
             view.addGestureRecognizer(pan)
             view.addGestureRecognizer(pinch)
             place()
+        }
+
+        func load(_ file: URL) {
+            self.file = file
+            harmonics = Self.fullHarmonics
+            view?.maxShDegree = harmonics
+            view?.loadWorld(file: file)
+        }
+
+        /// A world too big for the memory free now loads again one degree
+        /// of harmonics lower: an 8M-splat scene needs about 3.7 GB at
+        /// degree 3 and 2.1 GB at degree 2. False once there is none left
+        /// to drop, or for any other failure.
+        private func reloadLighter(after message: String) -> Bool {
+            guard message.contains(Self.memoryRefusal), harmonics > 0, let file, let view else {
+                return false
+            }
+            harmonics -= 1
+            view.maxShDegree = harmonics
+            view.loadWorld(file: file)
+            return true
         }
 
         func detach() {
@@ -335,6 +368,9 @@ extension SplatWorldView {
 
         nonisolated func splatView(_ view: SplatMetalView, worldFailed message: String) {
             MainActor.assumeIsolated {
+                guard !reloadLighter(after: message) else {
+                    return
+                }
                 onEvent(.failed(message))
             }
         }

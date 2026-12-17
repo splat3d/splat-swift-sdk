@@ -1,4 +1,5 @@
 {
+  "originHash" : "54aad40000c2c3d1c4988c71382a2eeddb197ddd39043ce66364b3093539a82e",
   "pins" : [
     {
       "identity" : "posthog-ios",
@@ -21,10 +22,10 @@
     {
       "identity" : "splatkit-ios",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Xget7/splatkit-ios",
+      "location" : "https://github.com/splat3d/splatkit-ios",
       "state" : {
-        "revision" : "6337a3e64f67c7c0b34c7f1d7fcbe98a00d7d79e",
-        "version" : "0.1.0-beta.1"
+        "revision" : "449b3e1c66e72e98232b58fad0d68107182b354f",
+        "version" : "0.1.0-beta.5-splat3d.1"
       }
     }
   ],
