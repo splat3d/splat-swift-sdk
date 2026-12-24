@@ -135,8 +135,8 @@ struct ProcessSceneData: Decodable {
 
 /// Request body for `POST /v1/scenes/{id}/process`.
 ///
-/// The API infers `sfm.backend = "none"` from the presence of `arkit_poses`,
-/// so the SDK does not send `sfm` explicitly.
+/// The SDK sends no `sfm`: the pipeline solves the camera positions with or
+/// without `arkit_poses`.
 struct ProcessSceneBody: Encodable, Sendable {
     let enableLod: Bool?
     let arkitPoses: [ARKitPose]?
