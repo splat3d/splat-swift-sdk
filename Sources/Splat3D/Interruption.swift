@@ -13,7 +13,7 @@ extension SplatError {
     ///
     /// | Phase | What was charged | What `resume` does |
     /// |---|---|---|
-    /// | ``Phase/upload`` | No credits (the scene used one monthly scene creation) | Launches, first uploading the same file again if it never arrived, then waits |
+    /// | ``Phase/upload`` | No credits | Launches, first uploading the same file again if it never arrived, then waits |
     /// | ``Phase/launch`` | At most once, if the launch got through | Launches again, which the API replays if the first got through, then waits |
     /// | ``Phase/wait`` | The launch | Waits again |
     ///
@@ -85,7 +85,7 @@ extension SplatError.Interruption: CustomStringConvertible, CustomDebugStringCon
     }
 
     /// Every field but the request, which holds the presigned upload URL
-    /// (it can write the scene's source for an hour) and the whole capture.
+    /// (it can write the scene's source for 24 hours) and the whole capture.
     public var debugDescription: String {
         "Interruption(sceneID: \(sceneID), phase: \(phase), idempotencyKey: \(idempotencyKey), underlying: \(underlyingDescription))"
     }
@@ -124,11 +124,10 @@ extension SplatError.Interruption {
             self.rawValue = rawValue
         }
 
-        /// Uploading the source. No credits were charged, but creating the
-        /// scene used one of the plan's monthly scene creations. `resume`
-        /// launches first, since the file may have arrived. If it didn't,
-        /// `resume` uploads it to the same URL, which storage accepts for
-        /// about an hour; after that it ends with the storage's refusal (403).
+        /// Uploading the source. No credits were charged. `resume` launches
+        /// first, since the file may have arrived. If it didn't, `resume`
+        /// uploads it to the same URL, which storage accepts for 24 hours;
+        /// after that it ends with the storage's refusal (403).
         public static let upload = Phase(rawValue: "upload")
 
         /// Starting processing failed, or its outcome is unknown. `resume`

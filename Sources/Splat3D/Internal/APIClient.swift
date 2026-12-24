@@ -132,10 +132,13 @@ extension SplatError {
         /// HTTP status code, e.g. `409`.
         public let statusCode: Int
 
-        /// The API's machine-readable error code: `invalid_input`,
-        /// `unauthorized`, `forbidden`, `not_found`, `conflict`,
+        /// The API's machine-readable error code, e.g. `invalid_input`,
+        /// `unauthorized`, `forbidden`, `insufficient_scope`, `not_found`,
+        /// `conflict`, `source_missing`, `source_unusable`,
         /// `payload_too_large`, `insufficient_credits`, `rate_limited`,
-        /// `quota_exceeded`, `internal_error` or `upstream_error`.
+        /// `queue_full`, `internal_error`, `upstream_error` or
+        /// `service_unavailable`. The API may add more: treat an unknown code
+        /// by its ``statusCode``.
         ///
         /// `nil` when the body was not an API error envelope: a request that
         /// failed schema validation, an edge rate limit, or a storage upload

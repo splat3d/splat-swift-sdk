@@ -8,9 +8,9 @@ import Foundation
 ///
 /// | Preset   | Resolution | Iterations | Typical Time |
 /// |----------|-----------|------------|--------------|
-/// | fast     | 800px     | 3K         | ~3 min       |
-/// | standard | 1600px    | 7K         | ~13 min      |
-/// | quality  | 1600px    | 15K        | ~25 min      |
+/// | fast     | 800px     | 15K        | ~8 min       |
+/// | standard | 1600px    | 15K        | ~9 min       |
+/// | quality  | 1600px    | 30K        | ~12 min      |
 /// | ultra    | full-res  | 30K        | ~45 min      |
 public enum ScenePreset: String, Codable, Sendable, CaseIterable {
     case fast
@@ -52,13 +52,13 @@ public struct SceneParams: Sendable, Equatable {
         self.enableLOD = enableLOD
     }
 
-    /// Fast preset: 800px resolution, 3K iterations. Best for testing.
+    /// Fast preset: 800px resolution, 15K iterations. Best for testing.
     public static let fast = SceneParams(preset: .fast, enableLOD: false)
 
-    /// Standard preset: 1600px resolution, 7K iterations. Good balance of speed and quality.
+    /// Standard preset: 1600px resolution, 15K iterations. Good balance of speed and quality.
     public static let standard = SceneParams(preset: .standard, enableLOD: false)
 
-    /// Quality preset: 1600px resolution, 15K iterations. High quality output.
+    /// Quality preset: 1600px resolution, 30K iterations. High quality output.
     public static let quality = SceneParams(preset: .quality, enableLOD: false)
 
     /// Ultra preset: full resolution, 30K iterations, LOD enabled. Maximum quality.

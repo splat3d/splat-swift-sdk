@@ -48,7 +48,7 @@ print("View your scene: \(scene.viewerURL!)")
 
 ## ARKit Capture
 
-Use `SplatScanner` to capture video with camera poses simultaneously. ARKit poses let the pipeline skip Structure from Motion, cutting processing time significantly.
+Use `SplatScanner` to capture video with camera poses simultaneously. The poses set the scene's up direction and which video frames are used. The pipeline still solves the camera positions from the images.
 
 ```swift
 import Splat3D
@@ -137,9 +137,9 @@ For page-level control, pass each page's `nextCursor` back until it is `nil`. Tr
 
 | Preset | Resolution | Iterations | Time |
 |--------|-----------|------------|------|
-| `.fast` | 800px | 3K | ~3 min |
-| `.standard` | 1600px | 7K | ~13 min |
-| `.quality` | 1600px | 15K | ~25 min |
+| `.fast` | 800px | 15K | ~8 min |
+| `.standard` | 1600px | 15K | ~9 min |
+| `.quality` | 1600px | 30K | ~12 min |
 | `.ultra` | full-res | 30K | ~45 min |
 
 ### Scene details

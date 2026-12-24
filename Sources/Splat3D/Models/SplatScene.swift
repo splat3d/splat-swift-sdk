@@ -57,7 +57,7 @@ public struct SceneStatus: RawRepresentable, Hashable, Codable, Sendable, CaseIt
     /// Frames are being extracted from the uploaded source.
     public static let extractingFrames = SceneStatus(rawValue: "extracting_frames")
 
-    /// Camera poses are being estimated, by Structure from Motion or from ARKit poses.
+    /// Camera poses are being estimated, by Structure from Motion.
     public static let estimatingPoses = SceneStatus(rawValue: "estimating_poses")
 
     /// Older name for ``estimatingPoses``, still stored for some scenes.
@@ -538,13 +538,13 @@ extension SplatScene {
             self.rawValue = rawValue
         }
 
-        /// Defaults of 800px and 3K iterations.
+        /// Defaults of 800px and 15K iterations.
         public static let fast = Preset(rawValue: "fast")
 
-        /// Defaults of 1600px and 7K iterations.
+        /// Defaults of 1600px and 15K iterations.
         public static let standard = Preset(rawValue: "standard")
 
-        /// Defaults of 1600px and 15K iterations. Scenes recorded with the
+        /// Defaults of 1600px and 30K iterations. Scenes recorded with the
         /// legacy `pro` or `hd` tier report it too.
         public static let quality = Preset(rawValue: "quality")
 

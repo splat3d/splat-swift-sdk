@@ -1510,7 +1510,7 @@ enum RunOutcome {
         case SplatError.requestFailed(let refusal) where refusal.statusCode == forbidden && refusal.code == nil:
             return FailedRun(
                 title: "The upload link expired",
-                detail: "Storage refused the upload. Its link lasts about an hour.",
+                detail: "Storage refused the upload. Its link lasts 24 hours.",
                 charges: "Nothing was charged.",
                 sceneID: sceneID,
                 retry: .uploadAgain
@@ -1716,11 +1716,11 @@ extension ScenePreset {
     var summary: String {
         switch self {
         case .fast:
-            return "800 px · 3K iterations · about 3 min"
+            return "800 px · 15K iterations · about 8 min"
         case .standard:
-            return "1600 px · 7K iterations · about 13 min"
+            return "1600 px · 15K iterations · about 9 min"
         case .quality:
-            return "1600 px · 15K iterations · about 25 min"
+            return "1600 px · 30K iterations · about 12 min"
         case .ultra:
             return "Full resolution · 30K iterations · about 45 min"
         }

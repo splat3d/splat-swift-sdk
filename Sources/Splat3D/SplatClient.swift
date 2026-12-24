@@ -135,8 +135,8 @@ struct ProcessSceneData: Decodable {
 
 /// Request body for `POST /v1/scenes/{id}/process`.
 ///
-/// The API infers `sfm.backend = "none"` from the presence of `arkit_poses`,
-/// so the SDK does not send `sfm` explicitly.
+/// The SDK sends no `sfm`: the pipeline solves the camera positions with or
+/// without `arkit_poses`.
 struct ProcessSceneBody: Encodable, Sendable {
     let enableLod: Bool?
     let arkitPoses: [ARKitPose]?
@@ -385,9 +385,9 @@ public final class SplatClient: Sendable {
 
     /// Trigger GPU processing for an uploaded scene.
     ///
-    /// If ARKit poses are provided, the pipeline skips Structure from Motion
-    /// (GLOMAP/COLMAP) and uses the poses directly, which is significantly faster.
-    /// The API infers `sfm.backend = "none"` from the presence of `arkit_poses`.
+    /// ARKit poses set the scene's up direction and, for a video, which frames
+    /// are used. The pipeline still solves the camera positions from the
+    /// images (Structure from Motion).
     ///
     /// Processing is paid, and the API launches a scene at most once. Every
     /// call sends an `Idempotency-Key`, by default `process-<scene ID>`, and
@@ -409,8 +409,8 @@ public final class SplatClient: Sendable {
     ///
     /// - Parameters:
     ///   - id: The scene ID to process.
-    ///   - arkitPoses: Optional array of ARKit camera poses. When provided,
-    ///     the API automatically skips SfM and uses the poses directly.
+    ///   - arkitPoses: Optional array of ARKit camera poses, for the up
+    ///     direction and the choice of video frames.
     ///   - lidarPoints: Optional LiDAR points, each `[x, y, z]` or `[x, y, z, r, g, b]`.
     ///   - enableLOD: Whether to generate LOD chunks. Defaults to `false`.
     ///   - idempotencyKey: 1–128 printable ASCII characters, no spaces.
@@ -773,7 +773,7 @@ public final class SplatClient: Sendable {
     ///     photos, such as Insta360 `.insp` photos for a 360° scene.
     ///   - title: Optional title for the scene.
     ///   - preset: Processing quality preset. Defaults to `.standard`.
-    ///   - arkitPoses: Optional ARKit camera poses to skip SfM.
+    ///   - arkitPoses: Optional ARKit camera poses, as for ``processScene(id:arkitPoses:lidarPoints:enableLOD:idempotencyKey:)``.
     ///   - lidarPoints: Optional LiDAR points from ``SplatScanner``.
     ///   - onProgress: Optional callback, on the main actor, for status updates.
     ///   - onSceneCreated: Optional callback, on the main actor, with the new
@@ -1031,7 +1031,7 @@ public final class SplatClient: Sendable {
         do {
             try await uploadVideo(from: upload.videoURL, to: upload.uploadURL)
         } catch let error as SplatError where error.isStorageRefusal || error.isUnsendableFile {
-            // Storage refused the URL itself (e.g. it expired after an hour),
+            // Storage refused the URL itself (e.g. it expired after 24 hours),
             // or the capture is gone or empty: no resume can upload it.
             throw Final(error: error)
         }
