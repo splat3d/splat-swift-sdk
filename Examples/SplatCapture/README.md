@@ -155,6 +155,7 @@ raw error:
 | App left mid-run | It asks iOS for background time; when that runs out, the run pauses | Resumes by itself when the app is back |
 | App killed mid-run | On the next launch, the run picks up | Resumes by itself: `client.resume(sceneID:preset:arkitPoses:lidarPoints:)` with the saved capture |
 | App killed mid-upload | Resume gets `source_missing`, before anything is charged | Uploads by itself to a new scene from the saved capture; the old one is deleted |
+| The file is over 5 GB, e.g. a long `.insv` | **This file is too large**, nothing sent or charged | **Dismiss** |
 | Not enough credits | **Not enough credits**, worded from the error code | **Add credits** (US storefront only), then **Resume** |
 | Too many scenes processing (`queue_full`) | The plan's limit, worded from the error code; nothing charged | Resumes by itself when another capture in the app finishes processing, or **Resume** |
 | Monthly limit reached | Worded from the error code | **Open billing** (US storefront only), or **Resume** next month |

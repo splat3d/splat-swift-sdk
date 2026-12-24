@@ -1491,6 +1491,14 @@ enum RunOutcome {
                 sceneID: sceneID,
                 retry: .uploadAgain
             )
+        case SplatError.uploadFailed(let cause as URLError) where cause.code == .dataLengthExceedsMaximum:
+            return FailedRun(
+                title: "This file is too large",
+                detail: "The app can send up to 5 GB. Trim the clip, or upload it on splat-3d.com, which takes up to 10 GB.",
+                charges: "Nothing was charged.",
+                sceneID: sceneID,
+                retry: .impossible
+            )
         case SplatError.uploadFailed(let cause as URLError) where unsendableFile.contains(cause.code):
             return FailedRun(
                 title: "The capture file is gone",

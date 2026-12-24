@@ -77,7 +77,7 @@ let scene = try await client.createAndProcess(
 )
 ```
 
-Insta360 `.insv` files upload as 360° videos (`Content-Type: video/x-insv`) and `.zip` files as photo sets (`application/zip`, Insta360 `.insp` photos included); any other file uploads as `video/mp4`.
+Insta360 `.insv` files upload as 360° videos (`Content-Type: video/x-insv`) and `.zip` files as photo sets (`application/zip`, Insta360 `.insp` photos included); any other file uploads as `video/mp4`. Storage takes at most 5 GB (5,363,466,240 bytes) in one upload: a larger file throws `SplatError.uploadFailed` with `.dataLengthExceedsMaximum` before a scene is created. [splat-3d.com](https://splat-3d.com) takes up to 10 GB.
 
 **Record at least 30 seconds.** The API refuses a shorter video with a 422 `source_unusable` when it is launched, before charging anything, and the scene stays `uploading`. `createAndProcess` throws that as `SplatError.interrupted`, and `resume` meets the same refusal, so delete the scene. `SplatScanner` has no minimum: time the scan yourself. The [SplatCapture](Examples/SplatCapture) example asks to keep recording or discard when Stop comes sooner.
 
@@ -207,7 +207,7 @@ Any other error after the scene exists ends the run, and no resume can continue 
 | `SplatError.processingFailed` | The server failed the scene, including a launch it failed, and refunds it. Rarely, a job the stale-job sweep failed still completes, so check `getScene` before starting over. |
 | `SplatError.cancelled` | The scene was cancelled. The server doesn't refund a job that had started. |
 | `SplatError.notFound` | The scene was deleted. A 404 while waiting counts only once a replay of the launch also finds no scene, since older APIs answered a failed read with 404 too. |
-| `SplatError.uploadFailed` with `.fileDoesNotExist` or `.zeroByteResource` | The capture is missing or empty, so nothing was sent. It's checked before the scene is created too. |
+| `SplatError.uploadFailed` with `.fileDoesNotExist`, `.zeroByteResource` or `.dataLengthExceedsMaximum` | The capture is missing, empty or over the upload cap, so nothing was sent. It's checked before the scene is created too. |
 | `SplatError.requestFailed` with a 4xx | Storage refused the upload URL (403 once it expires, after an hour), or the API refused the launch request itself (400). |
 
 **Surviving an app restart.** Save the ID `onSceneCreated` passes, which fires as soon as the scene exists, before anything is charged. Save the capture the launch is built from too. On relaunch, resume that scene with the same preset and capture. `resume` rebuilds the launch `createAndProcess` sent, so a launch that went through is replayed, not charged again, and then it waits:

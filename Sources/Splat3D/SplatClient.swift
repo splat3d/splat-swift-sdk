@@ -757,8 +757,9 @@ public final class SplatClient: Sendable {
     ///   waiting counts only once a replay of the launch also finds no scene,
     ///   since older APIs answered a failed read with 404 too.
     /// - ``SplatError/uploadFailed(_:)`` with a `URLError` such as
-    ///   `.fileDoesNotExist` or `.zeroByteResource`: the capture is missing
-    ///   or empty, so nothing was sent. It is checked before the scene is
+    ///   `.fileDoesNotExist`, `.zeroByteResource` or
+    ///   `.dataLengthExceedsMaximum`: the capture is missing, empty or over
+    ///   5 GB, so nothing was sent. It is checked before the scene is
     ///   created too, so a bad path costs no scene creation.
     /// - ``SplatError/requestFailed(_:)`` with a 4xx: storage refused the
     ///   upload URL (403 once it expires, after an hour), or the API refused
@@ -1100,12 +1101,13 @@ extension SplatError {
     private static let missingSourceMessage = "Source file not found"
 
     /// Why an upload failed before sending: the file is missing, unreadable,
-    /// a folder, or empty (see `APIClient.checkUploadable(_:)`).
+    /// a folder, empty, or too large (see `APIClient.checkUploadable(_:)`).
     private static let unsendableFileCodes: Set<URLError.Code> = [
         .fileDoesNotExist,
         .noPermissionsToReadFile,
         .fileIsDirectory,
         .zeroByteResource,
+        .dataLengthExceedsMaximum,
     ]
 
     /// Whether the run is over: nothing is left for a resume to continue.

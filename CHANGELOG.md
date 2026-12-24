@@ -11,6 +11,10 @@ All notable changes to Splat3D. Versions follow [Semantic Versioning](https://se
   without regard to case; every other file stays `video/mp4`.
 - A `.zip` passed to `createAndProcess` uploads as `application/zip`, so a set
   of photos, Insta360 `.insp` photos included, can be sent as one scene.
+- `createAndProcess` and `uploadVideo` refuse a file over 5,363,466,240 bytes,
+  the most storage takes in one upload, with `SplatError.uploadFailed` and
+  `.dataLengthExceedsMaximum`. Nothing is sent, and `createAndProcess` creates
+  no scene.
 - `SceneVisibility` (`.private`, `.link`, `.public`; open, so a value the API
   adds later decodes), `SplatScene.visibility` and `SceneUpdate.visibility`,
   for API 1.15.0's link-only scenes, and a `visibility:` argument on
