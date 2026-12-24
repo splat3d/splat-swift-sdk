@@ -77,7 +77,7 @@ let scene = try await client.createAndProcess(
 )
 ```
 
-Insta360 `.insv` files upload as 360° videos (`Content-Type: video/x-insv`) and `.zip` files as photo sets (`application/zip`, Insta360 `.insp` photos included); any other file uploads as `video/mp4`.
+Insta360 `.insv` files upload as 360° videos (`Content-Type: video/x-insv`) and `.zip` files as photo sets (`application/zip`, Insta360 `.insp` photos included); any other file uploads as `video/mp4`. Storage takes at most 5 GB (5,363,466,240 bytes) in one upload: a larger file throws `SplatError.uploadFailed` with `.dataLengthExceedsMaximum` before a scene is created. [splat-3d.com](https://splat-3d.com) takes up to 10 GB.
 
 **Record at least 30 seconds.** The API refuses a shorter video with a 422 `source_unusable` when it is launched, before charging anything, and the scene stays `uploading`. `createAndProcess` throws that as `SplatError.interrupted`, and `resume` meets the same refusal, so delete the scene. `SplatScanner` has no minimum: time the scan yourself. The [SplatCapture](Examples/SplatCapture) example asks to keep recording or discard when Stop comes sooner.
 

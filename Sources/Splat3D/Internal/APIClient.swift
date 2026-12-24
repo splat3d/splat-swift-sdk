@@ -33,9 +33,10 @@ public enum SplatError: Error, LocalizedError, Sendable {
     case decodingError(Error)
 
     /// The video upload failed without a response, e.g. the connection
-    /// dropped, or before sending: the file is missing, unreadable or empty
-    /// (a `URLError` such as `.fileDoesNotExist` or `.zeroByteResource`). An
-    /// upload rejected with an error status is ``requestFailed(_:)``.
+    /// dropped, or before sending: the file is missing, unreadable, empty or
+    /// over 5 GB (a `URLError` such as `.fileDoesNotExist`, `.zeroByteResource`
+    /// or `.dataLengthExceedsMaximum`). An upload rejected with an error
+    /// status is ``requestFailed(_:)``.
     case uploadFailed(Error)
 
     /// ``SplatScanner`` could not record, e.g. the device ran out of storage.
@@ -704,13 +705,18 @@ final class APIClient: Sendable {
         }
     }
 
-    /// Refuse a file that isn't there to send. URLSession would PUT a missing
-    /// or empty file as a 0-byte body, which storage accepts, and a launch
-    /// after it would be charged for an empty video.
+    /// The most storage takes in one PUT: 5 GiB - 5 MiB = 5,363,466,240 bytes
+    /// (MAX_UPLOAD_BYTES in the API's packages/core/src/uploads.ts).
+    private static let maxUploadBytes = 5 * 1024 * 1024 * 1024 - 5 * 1024 * 1024
+
+    /// Refuse a file that isn't there to send, or that storage would refuse.
+    /// URLSession would PUT a missing or empty file as a 0-byte body, which
+    /// storage accepts, and a launch after it would be charged for an empty
+    /// video.
     ///
     /// - Throws: ``SplatError/uploadFailed(_:)`` with a `URLError`:
-    ///   `.fileDoesNotExist`, `.noPermissionsToReadFile`, `.fileIsDirectory`
-    ///   or `.zeroByteResource`.
+    ///   `.fileDoesNotExist`, `.noPermissionsToReadFile`, `.fileIsDirectory`,
+    ///   `.zeroByteResource` or `.dataLengthExceedsMaximum`.
     static func checkUploadable(_ fileURL: URL) throws {
         func unsendable(_ code: URLError.Code) -> SplatError {
             .uploadFailed(URLError(code, userInfo: [NSURLErrorFailingURLErrorKey: fileURL]))
@@ -732,6 +738,9 @@ final class APIClient: Sendable {
         let size = (try? files.attributesOfItem(atPath: fileURL.path))?[.size] as? Int ?? 0
         if size == 0 {
             throw unsendable(.zeroByteResource)
+        }
+        if size > maxUploadBytes {
+            throw unsendable(.dataLengthExceedsMaximum)
         }
     }
 

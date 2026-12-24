@@ -1000,6 +1000,39 @@ extension SplatClientTests {
         XCTAssertTrue(MockURLProtocol.requests(to: "/upload").isEmpty)
     }
 
+    /// A file of `size` bytes that takes no room on disk: truncating past the
+    /// end leaves a hole.
+    private func makeSparseFile(size: UInt64) throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("splat3d-sparse-\(UUID().uuidString).insv")
+        try Data().write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: size)
+        try handle.close()
+        return file
+    }
+
+    func testACaptureOverTheUploadCapIsNeverUploaded() async throws {
+        // Storage refuses one PUT over 5 GiB - 5 MiB, so the upload can't
+        // land. Checked before the scene is created, like an empty capture.
+        MockURLProtocol.stub("/v1/scenes", .json(201, Fixture.createScene))
+        MockURLProtocol.stub("/upload", MockURLProtocol.Stub(statusCode: 200, body: Data(), headers: [:]))
+        let tooLarge = try makeSparseFile(size: 5_363_466_241)
+
+        let error = await expectSplatError { try await self.makeClient().createAndProcess(videoURL: tooLarge) }
+
+        XCTAssertEqual(uploadFailure(error), .dataLengthExceedsMaximum, "\(String(describing: error))")
+        XCTAssertTrue(MockURLProtocol.requests(to: "/v1/scenes").isEmpty)
+        XCTAssertTrue(MockURLProtocol.requests(to: "/upload").isEmpty)
+    }
+
+    func testACaptureAtTheUploadCapIsAccepted() throws {
+        // The API's cap is inclusive (refuseOversizedSource in
+        // api/src/lib/scenes.ts).
+        XCTAssertNoThrow(try APIClient.checkUploadable(makeSparseFile(size: 5_363_466_240)))
+    }
+
     func testResumeAfterTheCaptureIsGoneIsFinal() async throws {
         // The upload never landed, and the capture was deleted before resume
         // ran (SplatScanner records to a temporary file): nothing can send it.
