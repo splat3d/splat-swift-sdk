@@ -23,6 +23,14 @@ All notable changes to Splat3D. Versions follow [Semantic Versioning](https://se
   use `visibility`. An update sends one of the two, never both, which the API
   refuses: setting one replaces the other.
 
+### Fixed
+
+- `createAndProcess` and `resume` throw `SplatError.requestFailed`, not
+  `SplatError.interrupted`, when the API refuses the uploaded file at launch:
+  422 `source_unusable` or 413 `payload_too_large`. Every `resume` met the
+  same refusal. Code that read these from an interruption's `underlying`
+  reads them from `requestFailed`, and the scene's ID from `onSceneCreated`.
+
 ## 1.1.0
 
 ### Added

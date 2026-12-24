@@ -79,7 +79,7 @@ let scene = try await client.createAndProcess(
 
 Insta360 `.insv` files upload as 360° videos (`Content-Type: video/x-insv`) and `.zip` files as photo sets (`application/zip`, Insta360 `.insp` photos included); any other file uploads as `video/mp4`.
 
-**Record at least 30 seconds.** The API refuses a shorter video with a 422 `source_unusable` when it is launched, before charging anything, and the scene stays `uploading`. `createAndProcess` throws that as `SplatError.interrupted`, and `resume` meets the same refusal, so delete the scene. `SplatScanner` has no minimum: time the scan yourself. The [SplatCapture](Examples/SplatCapture) example asks to keep recording or discard when Stop comes sooner.
+**Record at least 30 seconds.** The API refuses a shorter video with a 422 `source_unusable` when it is launched, before charging anything, and the scene stays `uploading`. `createAndProcess` throws that as `SplatError.requestFailed`, which no resume can get past, so delete the scene with the ID `onSceneCreated` passed. `SplatScanner` has no minimum: time the scan yourself. The [SplatCapture](Examples/SplatCapture) example asks to keep recording or discard when Stop comes sooner.
 
 ## View scenes in 3D
 
@@ -208,7 +208,7 @@ Any other error after the scene exists ends the run, and no resume can continue 
 | `SplatError.cancelled` | The scene was cancelled. The server doesn't refund a job that had started. |
 | `SplatError.notFound` | The scene was deleted. A 404 while waiting counts only once a replay of the launch also finds no scene, since older APIs answered a failed read with 404 too. |
 | `SplatError.uploadFailed` with `.fileDoesNotExist` or `.zeroByteResource` | The capture is missing or empty, so nothing was sent. It's checked before the scene is created too. |
-| `SplatError.requestFailed` with a 4xx | Storage refused the upload URL (403 once it expires, after an hour), or the API refused the launch request itself (400). |
+| `SplatError.requestFailed` with a 4xx | Storage refused the upload URL (403 once it expires, after an hour), or the API refused the launch request itself (400) or the uploaded file: too large (413), or unusable (422 `source_unusable`). A refused file isn't charged, and its scene stays `uploading`: delete it. |
 
 **Surviving an app restart.** Save the ID `onSceneCreated` passes, which fires as soon as the scene exists, before anything is charged. Save the capture the launch is built from too. On relaunch, resume that scene with the same preset and capture. `resume` rebuilds the launch `createAndProcess` sent, so a launch that went through is replayed, not charged again, and then it waits:
 

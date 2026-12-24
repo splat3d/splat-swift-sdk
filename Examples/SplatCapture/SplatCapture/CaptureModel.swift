@@ -1405,7 +1405,11 @@ enum RunOutcome {
         static let quotaExceeded = "quota_exceeded"
         static let sourceMissing = "source_missing"
         static let sourceUnusable = "source_unusable"
+        static let payloadTooLarge = "payload_too_large"
         static let conflict = "conflict"
+
+        /// Refusals of the uploaded file itself: only another capture helps.
+        static let refusedFile: Set<String?> = [sourceUnusable, payloadTooLarge]
     }
 
     /// processScene's message when the video never landed, from servers that
@@ -1434,29 +1438,15 @@ enum RunOutcome {
     }
 
     private static func interrupted(_ interruption: SplatError.Interruption, cancelledBy canceller: Canceller) -> RunOutcome {
-        // Refusals a repeat of the same launch would meet again.
-        if let refusal = (interruption.underlying as? SplatError)?.apiError {
-            switch refusal.code {
-            case Code.sourceUnusable:
-                return .failed(FailedRun(
-                    title: "The server can't use this capture",
-                    detail: refusal.message,
-                    charges: "Nothing was charged.",
-                    sceneID: interruption.sceneID,
-                    retry: .impossible,
-                    leftoverScene: .delete
-                ))
-            case Code.conflict:
-                return .failed(FailedRun(
-                    title: "Launched with other settings",
-                    detail: refusal.message,
-                    charges: "The scene was charged at most once. Scenes shows how it went.",
-                    sceneID: interruption.sceneID,
-                    retry: .impossible
-                ))
-            default:
-                break
-            }
+        // A refusal a repeat of the same launch would meet again.
+        if let refusal = (interruption.underlying as? SplatError)?.apiError, refusal.code == Code.conflict {
+            return .failed(FailedRun(
+                title: "Launched with other settings",
+                detail: refusal.message,
+                charges: "The scene was charged at most once. Scenes shows how it went.",
+                sceneID: interruption.sceneID,
+                retry: .impossible
+            ))
         }
         let cause = cause(of: interruption.underlying, cancelledBy: canceller)
         return .paused(PausedRun(sceneID: interruption.sceneID, phase: interruption.phase, cause: cause, interruption: interruption))
@@ -1514,6 +1504,15 @@ enum RunOutcome {
                 charges: "Nothing was charged.",
                 sceneID: sceneID,
                 retry: .uploadAgain
+            )
+        case SplatError.requestFailed(let refusal) where Code.refusedFile.contains(refusal.code):
+            return FailedRun(
+                title: "The server can't use this capture",
+                detail: refusal.message,
+                charges: "Nothing was charged.",
+                sceneID: sceneID,
+                retry: .impossible,
+                leftoverScene: .delete
             )
         case SplatError.requestFailed(let refusal) where clientErrors.contains(refusal.statusCode):
             return FailedRun(

@@ -751,6 +751,49 @@ extension SplatClientTests {
         XCTAssertEqual(refusal.statusCode, 400)
     }
 
+    func testACaptureTheAPICannotUseIsFinal() async throws {
+        // The API read the uploaded file and refuses it (422), or finds it
+        // over the upload cap (413), before charging. No resume sends another
+        // file, so each would meet the same refusal.
+        let refusals = [
+            (status: 422, body: Fixture.sourceUnusable, code: "source_unusable"),
+            (status: 413, body: Fixture.sourceTooLarge, code: "payload_too_large"),
+        ]
+
+        for (status, body, code) in refusals {
+            stubCreateAndUpload()
+            MockURLProtocol.stub(processPath, .json(status, body))
+            MockURLProtocol.stub(Fixture.scenePath, .json(200, Fixture.uploadingScene))
+
+            let error = await expectSplatError { try await self.makeClient().createAndProcess(videoURL: try self.makeVideo()) }
+
+            guard case .requestFailed(let refusal) = error else {
+                XCTFail("Expected the launch's \(status), got \(String(describing: error))")
+                continue
+            }
+            XCTAssertEqual(refusal.statusCode, status)
+            XCTAssertEqual(refusal.code, code)
+        }
+    }
+
+    func testResumingIntoAnUnusableCaptureIsFinal() async throws {
+        // The connection dropped at the launch, and the resumed launch is the
+        // first to hear that the API can't use the file.
+        stubCreateAndUpload()
+        MockURLProtocol.stub(processPath, .failure(.networkConnectionLost), .json(422, Fixture.sourceUnusable))
+        MockURLProtocol.stub(Fixture.scenePath, .json(200, Fixture.uploadingScene))
+        let client = makeClient(configuration: patientPolling)
+
+        let error = await expectSplatError { try await client.createAndProcess(videoURL: try self.makeVideo()) }
+        let stopped = try XCTUnwrap(interruption(error))
+        let resumed = await expectSplatError { try await client.resume(stopped) }
+
+        guard case .requestFailed(let refusal) = resumed else {
+            return XCTFail("Expected the launch's refusal, got \(String(describing: resumed))")
+        }
+        XCTAssertEqual(refusal.code, "source_unusable")
+    }
+
     func testAStorageRefusalIsFinal() async throws {
         // The storage refused the presigned upload URL: no resume can upload
         // to this scene, so there is nothing to continue.

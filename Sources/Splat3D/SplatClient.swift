@@ -762,7 +762,10 @@ public final class SplatClient: Sendable {
     ///   created too, so a bad path costs no scene creation.
     /// - ``SplatError/requestFailed(_:)`` with a 4xx: storage refused the
     ///   upload URL (403 once it expires, after an hour), or the API refused
-    ///   the launch request itself (400).
+    ///   the launch request itself (400) or the uploaded file: too large
+    ///   (413), or no usable scene in it (422 `source_unusable`, e.g. a video
+    ///   under 30 seconds). Neither is charged. The scene stays `uploading`:
+    ///   delete it with the ID `onSceneCreated` passed.
     ///
     /// If the app may be killed while it works, save the ID `onSceneCreated`
     /// passes, and the preset and capture. On relaunch, continue with
@@ -931,7 +934,8 @@ public final class SplatClient: Sendable {
     ///   upload ──> launch ──> wait ──> complete
     ///     │          │         │
     ///     │          │         └─ deleted (404), failed, cancelled ──> final
-    ///     │          └─ refused for good (400, 404, upstream_error) ─> final
+    ///     │          └─ refused for good (400, 404, 413, 422,
+    ///     │             upstream_error) ─────────────────────────────> final
     ///     └─ storage refused the URL (4xx, e.g. expired) ────────────> final
     ///   anything else, e.g. network, timeout, 402 ───────────────────> .interrupted
     private func proceed(
@@ -1087,9 +1091,15 @@ public final class SplatClient: Sendable {
 extension SplatError {
 
     /// Statuses of a launch refusal that a repeat of the request meets again:
-    /// the request itself is refused (400), or the scene is gone for this key
-    /// (404; processScene answers a failed lookup with 503).
-    private static let finalLaunchStatuses: Set<Int> = [HTTPStatus.badRequest, HTTPStatus.notFound]
+    /// the request itself is refused (400), the scene is gone for this key
+    /// (404; processScene answers a failed lookup with 503), or the uploaded
+    /// file is over the upload cap (413) or can't make a scene (422).
+    private static let finalLaunchStatuses: Set<Int> = [
+        HTTPStatus.badRequest,
+        HTTPStatus.notFound,
+        HTTPStatus.contentTooLarge,
+        HTTPStatus.unprocessableContent,
+    ]
 
     /// Code of processScene's answer when the source isn't in storage, since
     /// gaussian-splatting #323.
