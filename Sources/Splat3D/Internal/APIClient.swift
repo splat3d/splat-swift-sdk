@@ -681,10 +681,14 @@ final class APIClient: Sendable {
         let failure = error as NSError
 
         // By key for the URL itself, by text for what may quote it, e.g. an
-        // underlying error.
+        // underlying error. The signature is the secret part, and it reads the
+        // same however the rest of the URL is written.
         let urlKeys: Set<String> = [NSURLErrorFailingURLErrorKey, NSURLErrorFailingURLStringErrorKey]
+        let signature = URLComponents(url: uploadURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "X-Amz-Signature" }?.value
+        let secret = signature ?? uploadURL.absoluteString
         let safe = failure.userInfo.filter { key, value in
-            !urlKeys.contains(key) && !String(describing: value).contains(uploadURL.absoluteString)
+            !urlKeys.contains(key) && !String(describing: value).contains(secret)
         }
 
         // Nothing named it: keep the error as it is, type included.
