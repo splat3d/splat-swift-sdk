@@ -930,6 +930,69 @@ extension SplatClientTests {
 
     // MARK: - Logging an interruption
 
+    func testAFailedUploadDoesNotPrintItsUploadURL() async throws {
+        // A real network failure names the URL that failed in its userInfo,
+        // and whoever reads the signed URL in a log can replace the file.
+        let target = try XCTUnwrap(URL(string: "https://r2.dev/upload?X-Amz-Signature=abc123"))
+
+        let cause = try await causeOfFailedUpload(to: target, .failure(.networkConnectionLost))
+
+        XCTAssertEqual((cause as? URLError)?.code, .networkConnectionLost)
+        assertPrintsNoSignature(cause)
+    }
+
+    func testAnUploadFailedByItsSocketDoesNotPrintItsUploadURL() async throws {
+        // URLSession can also fail an upload with a POSIX error, which names
+        // the URL under the same keys.
+        let target = try XCTUnwrap(URL(string: "https://r2.dev/upload?X-Amz-Signature=abc123"))
+        let stub = MockURLProtocol.Stub(statusCode: 0, body: Data(), headers: [:], failure: POSIXError(.ENOTCONN))
+
+        let cause = try await causeOfFailedUpload(to: target, stub)
+
+        XCTAssertEqual((cause as? POSIXError)?.code, .ENOTCONN)
+        assertPrintsNoSignature(cause)
+    }
+
+    func testAnErrorInsideAFailedUploadDoesNotPrintItsUploadURL() async throws {
+        // A lost connection can wrap a CFNetwork error that quotes the URL
+        // too, not always character for character.
+        let target = try XCTUnwrap(URL(string: "https://r2.dev/upload?X-Amz-Signature=abc123"))
+        let inner = NSError(domain: "kCFErrorDomainCFNetwork", code: -1005, userInfo: [
+            NSURLErrorFailingURLStringErrorKey: "https://r2.dev:443/upload?X-Amz-Signature=abc123",
+        ])
+        let lost = URLError(.networkConnectionLost, userInfo: [NSUnderlyingErrorKey: inner])
+        let stub = MockURLProtocol.Stub(statusCode: 0, body: Data(), headers: [:], failure: lost)
+
+        let cause = try await causeOfFailedUpload(to: target, stub)
+
+        XCTAssertEqual((cause as? URLError)?.code, .networkConnectionLost)
+        assertPrintsNoSignature(cause)
+    }
+
+    /// What `.uploadFailed` carries when an upload to `target` meets `stub`.
+    private func causeOfFailedUpload(to target: URL, _ stub: MockURLProtocol.Stub) async throws -> Error {
+        MockURLProtocol.stub("/upload", stub)
+
+        let error = await expectSplatError {
+            try await self.makeClient().uploadVideo(from: try self.makeVideo(), to: target)
+        }
+
+        guard case .uploadFailed(let cause) = error else {
+            XCTFail("Expected .uploadFailed, got \(String(describing: error))")
+            throw CancellationError()
+        }
+        return cause
+    }
+
+    /// However an app logs `error`, the upload URL's signature isn't in it.
+    private func assertPrintsNoSignature(_ error: Error) {
+        var dumped = ""
+        dump(error, to: &dumped)
+        for text in ["\(error)", String(reflecting: error), "\(error as NSError)", dumped] {
+            XCTAssertFalse(text.contains("X-Amz-Signature"), String(text.prefix(300)))
+        }
+    }
+
     func testAnInterruptionPrintsNeitherItsUploadURLNorItsCapture() async throws {
         // Apps log errors with "\(error)". The presigned upload URL can write
         // the scene's source for an hour, and a capture runs to megabytes.

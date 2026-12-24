@@ -673,6 +673,34 @@ final class APIClient: Sendable {
 
     // MARK: - Upload
 
+    /// `error` without the presigned URL it failed on. URLSession names that
+    /// URL in the error's `userInfo`, so an app that logs the error would log
+    /// a link that can replace the scene's source until it expires.
+    private static func hiding(_ uploadURL: URL, in error: Error) -> Error {
+        // Not only a URLError: a lost socket can come as a POSIX error.
+        let failure = error as NSError
+
+        // By key for the URL itself, by text for what may quote it, e.g. an
+        // underlying error. The signature is the secret part, and it reads the
+        // same however the rest of the URL is written.
+        let urlKeys: Set<String> = [NSURLErrorFailingURLErrorKey, NSURLErrorFailingURLStringErrorKey]
+        let signature = URLComponents(url: uploadURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "X-Amz-Signature" }?.value
+        let secret = signature ?? uploadURL.absoluteString
+        let safe = failure.userInfo.filter { key, value in
+            !urlKeys.contains(key) && !String(describing: value).contains(secret)
+        }
+
+        // Nothing named it: keep the error as it is, type included.
+        guard safe.count < failure.userInfo.count else {
+            return error
+        }
+        if let urlError = error as? URLError {
+            return URLError(urlError.code, userInfo: safe)
+        }
+        return NSError(domain: failure.domain, code: failure.code, userInfo: safe)
+    }
+
     /// Upload a file to a presigned URL with a raw PUT request.
     func uploadFile(from fileURL: URL, to uploadURL: URL, contentType: String = "video/mp4") async throws {
         try Self.checkUploadable(fileURL)
@@ -700,7 +728,7 @@ final class APIClient: Sendable {
             if Task.isCancelled || error is CancellationError {
                 throw CancellationError()
             }
-            throw SplatError.uploadFailed(error)
+            throw SplatError.uploadFailed(Self.hiding(uploadURL, in: error))
         }
     }
 

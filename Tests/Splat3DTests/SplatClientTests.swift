@@ -12,7 +12,7 @@ final class MockURLProtocol: URLProtocol {
         let body: Data
         let headers: [String: String]
         /// Fail the request with this transport error instead of responding.
-        var failure: URLError? = nil
+        var failure: Error? = nil
         /// Never answer; the request stays in flight until it is cancelled.
         var hangs = false
 
@@ -121,10 +121,11 @@ final class MockURLProtocol: URLProtocol {
             }
             if let failure = stub.failure {
                 // A real network failure names the URL that failed.
-                let named = URLError(failure.code, userInfo: [
+                let plain = failure as NSError
+                let named = NSError(domain: plain.domain, code: plain.code, userInfo: plain.userInfo.merging([
                     NSURLErrorFailingURLErrorKey: request.url!,
                     NSURLErrorFailingURLStringErrorKey: request.url!.absoluteString,
-                ])
+                ]) { _, url in url })
                 client?.urlProtocol(self, didFailWithError: named)
                 return
             }

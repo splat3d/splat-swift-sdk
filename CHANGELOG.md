@@ -17,6 +17,12 @@ All notable changes to Splat3D. Versions follow [Semantic Versioning](https://se
   `SplatScene`'s initializer. A server without `visibility` reads as
   `.public` or `.private` from `is_public`.
 
+### Security
+
+- The error inside `SplatError.uploadFailed` no longer names the upload URL,
+  which is signed: whoever read it in a log could replace the scene's source
+  until it expired. A `URLError`'s `failingURL` is `nil` there now.
+
 ### Deprecated
 
 - `SceneUpdate.isPublic` and `SceneUpdate(title:address:description:isPublic:)`:
