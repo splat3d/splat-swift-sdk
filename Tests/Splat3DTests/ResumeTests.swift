@@ -933,20 +933,46 @@ extension SplatClientTests {
     func testAFailedUploadDoesNotPrintItsUploadURL() async throws {
         // A real network failure names the URL that failed in its userInfo,
         // and whoever reads the signed URL in a log can replace the file.
-        MockURLProtocol.stub("/upload", .failure(.networkConnectionLost))
         let target = try XCTUnwrap(URL(string: "https://r2.dev/upload?X-Amz-Signature=abc123"))
+
+        let cause = try await causeOfFailedUpload(to: target, .failure(.networkConnectionLost))
+
+        XCTAssertEqual((cause as? URLError)?.code, .networkConnectionLost)
+        assertPrintsNoSignature(cause)
+    }
+
+    func testAnUploadFailedByItsSocketDoesNotPrintItsUploadURL() async throws {
+        // URLSession can also fail an upload with a POSIX error, which names
+        // the URL under the same keys.
+        let target = try XCTUnwrap(URL(string: "https://r2.dev/upload?X-Amz-Signature=abc123"))
+        let stub = MockURLProtocol.Stub(statusCode: 0, body: Data(), headers: [:], failure: POSIXError(.ENOTCONN))
+
+        let cause = try await causeOfFailedUpload(to: target, stub)
+
+        XCTAssertEqual((cause as? POSIXError)?.code, .ENOTCONN)
+        assertPrintsNoSignature(cause)
+    }
+
+    /// What `.uploadFailed` carries when an upload to `target` meets `stub`.
+    private func causeOfFailedUpload(to target: URL, _ stub: MockURLProtocol.Stub) async throws -> Error {
+        MockURLProtocol.stub("/upload", stub)
 
         let error = await expectSplatError {
             try await self.makeClient().uploadVideo(from: try self.makeVideo(), to: target)
         }
 
         guard case .uploadFailed(let cause) = error else {
-            return XCTFail("Expected .uploadFailed, got \(String(describing: error))")
+            XCTFail("Expected .uploadFailed, got \(String(describing: error))")
+            throw CancellationError()
         }
-        XCTAssertEqual((cause as? URLError)?.code, .networkConnectionLost)
+        return cause
+    }
+
+    /// However an app logs `error`, the upload URL's signature isn't in it.
+    private func assertPrintsNoSignature(_ error: Error) {
         var dumped = ""
-        dump(cause, to: &dumped)
-        for text in ["\(cause)", String(reflecting: cause), "\(cause as NSError)", dumped] {
+        dump(error, to: &dumped)
+        for text in ["\(error)", String(reflecting: error), "\(error as NSError)", dumped] {
             XCTAssertFalse(text.contains("X-Amz-Signature"), String(text.prefix(300)))
         }
     }
