@@ -677,17 +677,24 @@ final class APIClient: Sendable {
     /// URL in the error's `userInfo`, so an app that logs the error would log
     /// a link that can replace the scene's source until it expires.
     private static func hiding(_ uploadURL: URL, in error: Error) -> Error {
-        guard let failure = error as? URLError else {
-            return error
-        }
+        // Not only a URLError: a lost socket can come as a POSIX error.
+        let failure = error as NSError
 
         // By key for the URL itself, by text for what may quote it, e.g. an
         // underlying error.
         let urlKeys: Set<String> = [NSURLErrorFailingURLErrorKey, NSURLErrorFailingURLStringErrorKey]
-        let safe = (failure as NSError).userInfo.filter { key, value in
+        let safe = failure.userInfo.filter { key, value in
             !urlKeys.contains(key) && !String(describing: value).contains(uploadURL.absoluteString)
         }
-        return URLError(failure.code, userInfo: safe)
+
+        // Nothing named it: keep the error as it is, type included.
+        guard safe.count < failure.userInfo.count else {
+            return error
+        }
+        if let urlError = error as? URLError {
+            return URLError(urlError.code, userInfo: safe)
+        }
+        return NSError(domain: failure.domain, code: failure.code, userInfo: safe)
     }
 
     /// Upload a file to a presigned URL with a raw PUT request.
