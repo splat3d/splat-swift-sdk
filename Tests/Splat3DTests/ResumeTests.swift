@@ -930,6 +930,27 @@ extension SplatClientTests {
 
     // MARK: - Logging an interruption
 
+    func testAFailedUploadDoesNotPrintItsUploadURL() async throws {
+        // A real network failure names the URL that failed in its userInfo,
+        // and whoever reads the signed URL in a log can replace the file.
+        MockURLProtocol.stub("/upload", .failure(.networkConnectionLost))
+        let target = try XCTUnwrap(URL(string: "https://r2.dev/upload?X-Amz-Signature=abc123"))
+
+        let error = await expectSplatError {
+            try await self.makeClient().uploadVideo(from: try self.makeVideo(), to: target)
+        }
+
+        guard case .uploadFailed(let cause) = error else {
+            return XCTFail("Expected .uploadFailed, got \(String(describing: error))")
+        }
+        XCTAssertEqual((cause as? URLError)?.code, .networkConnectionLost)
+        var dumped = ""
+        dump(cause, to: &dumped)
+        for text in ["\(cause)", String(reflecting: cause), "\(cause as NSError)", dumped] {
+            XCTAssertFalse(text.contains("X-Amz-Signature"), String(text.prefix(300)))
+        }
+    }
+
     func testAnInterruptionPrintsNeitherItsUploadURLNorItsCapture() async throws {
         // Apps log errors with "\(error)". The presigned upload URL can write
         // the scene's source for an hour, and a capture runs to megabytes.
