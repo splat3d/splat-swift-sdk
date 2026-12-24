@@ -761,7 +761,7 @@ public final class SplatClient: Sendable {
     ///   or empty, so nothing was sent. It is checked before the scene is
     ///   created too, so a bad path costs no scene creation.
     /// - ``SplatError/requestFailed(_:)`` with a 4xx: storage refused the
-    ///   upload URL (403 once it expires, after an hour), or the API refused
+    ///   upload URL (403 once it expires, after 24 hours), or the API refused
     ///   the launch request itself (400) or the uploaded file: too large
     ///   (413), or no usable scene in it (422 `source_unusable`, e.g. a video
     ///   under 30 seconds). Neither is charged. The scene stays `uploading`:
