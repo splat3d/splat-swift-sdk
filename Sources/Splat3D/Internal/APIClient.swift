@@ -673,6 +673,23 @@ final class APIClient: Sendable {
 
     // MARK: - Upload
 
+    /// `error` without the presigned URL it failed on. URLSession names that
+    /// URL in the error's `userInfo`, so an app that logs the error would log
+    /// a link that can replace the scene's source until it expires.
+    private static func hiding(_ uploadURL: URL, in error: Error) -> Error {
+        guard let failure = error as? URLError else {
+            return error
+        }
+
+        // By key for the URL itself, by text for what may quote it, e.g. an
+        // underlying error.
+        let urlKeys: Set<String> = [NSURLErrorFailingURLErrorKey, NSURLErrorFailingURLStringErrorKey]
+        let safe = (failure as NSError).userInfo.filter { key, value in
+            !urlKeys.contains(key) && !String(describing: value).contains(uploadURL.absoluteString)
+        }
+        return URLError(failure.code, userInfo: safe)
+    }
+
     /// Upload a file to a presigned URL with a raw PUT request.
     func uploadFile(from fileURL: URL, to uploadURL: URL, contentType: String = "video/mp4") async throws {
         try Self.checkUploadable(fileURL)
@@ -700,7 +717,7 @@ final class APIClient: Sendable {
             if Task.isCancelled || error is CancellationError {
                 throw CancellationError()
             }
-            throw SplatError.uploadFailed(error)
+            throw SplatError.uploadFailed(Self.hiding(uploadURL, in: error))
         }
     }
 
