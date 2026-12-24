@@ -160,7 +160,7 @@ raw error:
 | Monthly limit reached | Worded from the error code | **Open billing** (US storefront only), or **Resume** next month |
 | The key is rejected (401) | **Signed out** | Sign in again; the captures wait and resume |
 | Job failed or cancelled on the server | **Processing failed** (refunded) or **Scene cancelled** | **Process again** (a new, charged scene) or discard |
-| The API can't use the upload (`source_unusable`) | **The server can't use this capture**, nothing charged | **Dismiss**, which also deletes the scene |
+| The API can't use the upload (`source_unusable`, `payload_too_large`) | **The server can't use this capture**, nothing charged | **Dismiss**, which also deletes the scene |
 | Unknown status | The step reads **Working** | Keeps waiting |
 | No LiDAR, camera off | Said on the start screen, with **Open Settings** for the camera | Scenes still work |
 

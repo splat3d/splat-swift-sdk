@@ -348,7 +348,7 @@ struct PreviewHarness: View {
             return outcome(SplatError.cancelled)
         case "failed-unusable":
             let unusable = refusal(422, "source_unusable", "The uploaded file is empty.")
-            return outcome(interruption(.launch, SplatError.requestFailed(unusable)))
+            return outcome(SplatError.requestFailed(unusable))
         case "complete":
             return .complete(scene)
         default:

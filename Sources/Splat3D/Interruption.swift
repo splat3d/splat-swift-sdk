@@ -20,7 +20,7 @@ extension SplatError {
     /// Errors no resume can get past are never interruptions. They are thrown
     /// as themselves: a failed, cancelled or deleted scene, a capture that is
     /// missing or empty, an upload URL the storage refuses, or a launch request
-    /// the API refuses outright.
+    /// or uploaded file the API refuses outright.
     ///
     /// ```swift
     /// do {

@@ -691,6 +691,15 @@ enum Fixture {
     /// (api/src/lib/scenes.ts), before anything is claimed.
     static let duplicatePosePaths = error("invalid_input", "Duplicate file_path values in arkit_poses.")
 
+    /// 422 from processScene for an upload that can't make a scene, before
+    /// anything is claimed (refuseUnusableSource in api/src/lib/scenes.ts).
+    static let sourceUnusable = error("source_unusable", "The uploaded file is empty.")
+
+    /// 413 from processScene for an upload over the 5,363,466,240-byte cap,
+    /// before anything is claimed (refuseOversizedSource in
+    /// api/src/lib/scenes.ts).
+    static let sourceTooLarge = error("payload_too_large", "Uploaded file is 6.0 GB, which exceeds the 5.0 GB upload limit.")
+
     /// 409 from processScene for a scene that is no longer uploading and has
     /// no launch of its own, e.g. one cancelled while it uploaded, or one the
     /// web app launched (api/src/lib/scenes.ts).

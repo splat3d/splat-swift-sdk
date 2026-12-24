@@ -410,6 +410,8 @@ enum HTTPStatus {
     static let badRequest = 400
     static let unauthorized = 401
     static let notFound = 404
+    static let contentTooLarge = 413
+    static let unprocessableContent = 422
     static let tooManyRequests = 429
     static let clientError = 400...499
     static let serverError = 500...599

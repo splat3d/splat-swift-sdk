@@ -117,6 +117,8 @@ final class ContractTests: XCTestCase {
         FixtureCase("sourceMissing", Fixture.sourceMissing, "processScene", 400),
         FixtureCase("sourceMissingCoded", Fixture.sourceMissingCoded, "processScene", 400),
         FixtureCase("duplicatePosePaths", Fixture.duplicatePosePaths, "processScene", 400),
+        FixtureCase("sourceUnusable", Fixture.sourceUnusable, "processScene", 422),
+        FixtureCase("sourceTooLarge", Fixture.sourceTooLarge, "processScene", 413),
         FixtureCase("alreadyProcessing", Fixture.alreadyProcessing, "processScene", 409),
         FixtureCase("keyLookupFailed", Fixture.keyLookupFailed, "getScene", 401),
         FixtureCase("retrainConflict", Fixture.retrainConflict, "retrainScene", 409),
