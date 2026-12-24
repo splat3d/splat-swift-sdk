@@ -953,6 +953,22 @@ extension SplatClientTests {
         assertPrintsNoSignature(cause)
     }
 
+    func testAnErrorInsideAFailedUploadDoesNotPrintItsUploadURL() async throws {
+        // A lost connection can wrap a CFNetwork error that quotes the URL
+        // too, not always character for character.
+        let target = try XCTUnwrap(URL(string: "https://r2.dev/upload?X-Amz-Signature=abc123"))
+        let inner = NSError(domain: "kCFErrorDomainCFNetwork", code: -1005, userInfo: [
+            NSURLErrorFailingURLStringErrorKey: "https://r2.dev:443/upload?X-Amz-Signature=abc123",
+        ])
+        let lost = URLError(.networkConnectionLost, userInfo: [NSUnderlyingErrorKey: inner])
+        let stub = MockURLProtocol.Stub(statusCode: 0, body: Data(), headers: [:], failure: lost)
+
+        let cause = try await causeOfFailedUpload(to: target, stub)
+
+        XCTAssertEqual((cause as? URLError)?.code, .networkConnectionLost)
+        assertPrintsNoSignature(cause)
+    }
+
     /// What `.uploadFailed` carries when an upload to `target` meets `stub`.
     private func causeOfFailedUpload(to target: URL, _ stub: MockURLProtocol.Stub) async throws -> Error {
         MockURLProtocol.stub("/upload", stub)

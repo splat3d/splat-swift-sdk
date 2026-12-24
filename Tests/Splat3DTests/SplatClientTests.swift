@@ -122,10 +122,10 @@ final class MockURLProtocol: URLProtocol {
             if let failure = stub.failure {
                 // A real network failure names the URL that failed.
                 let plain = failure as NSError
-                let named = NSError(domain: plain.domain, code: plain.code, userInfo: [
+                let named = NSError(domain: plain.domain, code: plain.code, userInfo: plain.userInfo.merging([
                     NSURLErrorFailingURLErrorKey: request.url!,
                     NSURLErrorFailingURLStringErrorKey: request.url!.absoluteString,
-                ])
+                ]) { _, url in url })
                 client?.urlProtocol(self, didFailWithError: named)
                 return
             }
